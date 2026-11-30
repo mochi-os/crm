@@ -36,8 +36,10 @@ describe('route files', () => {
       if (/\.test\.tsx?$/.test(file) || file.endsWith('routeTree.gen.ts'))
         continue
       const code = readFileSync(file, 'utf8')
+      // A re-export (export ... from) keeps the route file in the first load
+      // just as an import does, so both count. Type-only forms are erased.
       for (const match of code.matchAll(
-        /^import\s+(?!type\b)[^'"]*['"]([^'"]+)['"]/gm
+        /^(?:import\s+(?!type\b)[^'"]*|export\s+(?!type\b)[^'"]*?\bfrom\s*)['"]([^'"]+)['"]/gm
       )) {
         const landed = target(file, match[1])
         if (landed && landed.startsWith(ROUTES + '/'))
