@@ -89,6 +89,11 @@ export function CrmPageContent({
         exportData: t`Export data`,
         loading: t`Loading...`,
         downloaded: (filename) => t`Downloaded ${filename}`,
+        exportMissing: (count) =>
+          plural(count, {
+            one: 'Exported without # attachment',
+            other: 'Exported without # attachments',
+          }),
         exportFailed: t`Failed to export data`,
         share,
         moveFailed: t`Failed to move`,
@@ -115,10 +120,11 @@ export function CrmPageContent({
       duplicate={{
         menuAction: t`Copy`,
         api: crmsApi,
-        create: async (name, privacy) => {
+        create: async (name, privacy, readable) => {
           const response = await crmsApi.create({
             name,
             privacy,
+            readable: readable ? 'true' : 'false',
             // The import does not carry the description, so it is set here.
             description: crm.crm.description,
           })
@@ -143,11 +149,17 @@ export function CrmPageContent({
           name: t`Name`,
           everything: t`Everything`,
           designOnly: t`Design only`,
-          allowSearch: t`Allow anyone to view and comment on CRM`,
+          allowSearch: t`Allow anyone to search for CRM`,
+          readable: t`Allow anyone to view CRM`,
           cancel: t`Cancel`,
           confirm: t`Copy`,
           duplicating: t`Copying CRM...`,
           duplicated: t`CRM copied`,
+          missing: (count) =>
+            plural(count, {
+              one: 'Copied without # attachment',
+              other: 'Copied without # attachments',
+            }),
           failed: t`Failed to copy CRM`,
           defaultName: (name) => t`Copy of ${name}`,
           leftBehind: t`Could not remove the unfinished copy`,

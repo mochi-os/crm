@@ -5,7 +5,7 @@
 // Mochi Application Interface Exception - see license.txt and license-exception.md.
 
 {
-	"version": "2.130",
+	"version": "2.131",
 	"label": "app.name",
 	"classes": ["crm"],
 	"paths": ["crm"],
@@ -16,7 +16,7 @@
 	"require": {"version": {"minimum": "2.0.19"}},
 
 	"database": {
-		"schema": 11,
+		"schema": 15,
 		"file": "crm.db",
 		"create": {"function": "database_create"},
 		"upgrade": {"function": "database_upgrade"},
@@ -98,7 +98,7 @@
 		":crm/-/design/export": {"function": "action_design_export", "read": true},
 		":crm/-/design/import": {"function": "action_design_import"},
 
-		":crm/-/data/export": {"function": "action_data_export", "read": true},
+		":crm/-/data/export": {"function": "action_data_export", "read": true}, // asset-ok: a download the client fetches with its app token
 		":crm/-/data/export/warm": {"function": "action_data_export_warm"},
 		":crm/-/data/import": {"function": "action_data_import"},
 
@@ -146,6 +146,9 @@
 		"deleted": {"function": "event_deleted"},
 		"access/revoke": {"function": "event_access_revoke"},
 		"sync/batch": {"function": "event_sync_batch"},
+		"design/replace": {"function": "event_design_replace"},
+		"member/add": {"function": "event_member_add"},
+		"member/remove": {"function": "event_member_remove"},
 
 		"crm/update": {"function": "event_crm_update"},
 		"object/create": {"function": "event_object_create"},
