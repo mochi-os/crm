@@ -101,11 +101,11 @@ msgstr "{count, plural, one {#Min} other {#Min}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#Wo} other {#Wo}}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
 msgstr "{count, plural, one {Ohne # Anhang kopiert} other {Ohne # Anhänge kopiert}}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
 msgstr "{count, plural, one {Ohne # Anhang exportiert} other {Ohne # Anhänge exportiert}}"
 
@@ -251,7 +251,7 @@ msgstr "Checklisten-Eintrag hinzufügen"
 msgid "Add class"
 msgstr "Klasse hinzufügen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Spalte hinzufügen"
 
@@ -320,12 +320,12 @@ msgid "Allow anyone to search for {entityLabel}"
 msgstr "Allen erlauben, nach {entityLabel} zu suchen"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Allow anyone to search for CRM"
 msgstr "Allen erlauben, nach CRM zu suchen"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Allow anyone to view CRM"
 msgstr "Allen erlauben, das CRM anzusehen"
 
@@ -364,7 +364,7 @@ msgstr "Alles, was diesen Feed abonniert hat, empfängt ihn nicht mehr. Danach k
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "Möchten Sie \"{0}\" wirklich löschen?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "Möchten Sie \"{title}\" und {count, plural, one {# Element} other {# Elemente}} darunter wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden."
 
@@ -537,9 +537,9 @@ msgstr "Kann untergeordnet sein zu"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -618,7 +618,7 @@ msgstr "Uhrzeit wählen"
 msgid "Choose language"
 msgstr "Sprache auswählen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Klasse"
 
@@ -805,25 +805,25 @@ msgstr "In die Zwischenablage kopiert"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Kopieren"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "CRM kopieren"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Link kopieren"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "Kopie von {name}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "CRM wird kopiert..."
 
@@ -831,7 +831,7 @@ msgstr "CRM wird kopiert..."
 msgid "Could not load this document. Please try again later."
 msgstr "Dieses Dokument konnte nicht geladen werden. Bitte versuchen Sie es später erneut."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Die unvollständige Kopie konnte nicht entfernt werden"
 
@@ -914,7 +914,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "CRM-Aktionen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "CRM kopiert"
 
@@ -926,8 +926,8 @@ msgstr "CRM erstellt"
 msgid "CRM deleted"
 msgstr "CRM gelöscht"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "CRM-Name ist erforderlich"
 
@@ -1090,9 +1090,9 @@ msgstr "Absteigend"
 msgid "Description"
 msgstr "Beschreibung"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Design"
 
@@ -1101,7 +1101,7 @@ msgstr "Design"
 msgid "Design imported"
 msgstr "Design importiert"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Nur Design"
 
@@ -1146,7 +1146,7 @@ msgstr "Getrennt"
 msgid "Dismiss"
 msgstr "Schließen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Board-Hinweis schließen"
 
@@ -1164,7 +1164,7 @@ msgstr "Entspricht nicht dem erforderlichen Muster"
 msgid "Done"
 msgstr "Fertig"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Doppelklicken Sie auf eine Spalte, um Inhalt hinzuzufügen"
 
@@ -1183,12 +1183,12 @@ msgstr "Erst Sicherung herunterladen"
 msgid "Download failed"
 msgstr "Download fehlgeschlagen"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "{filename} heruntergeladen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Ziehen Sie Spalten, um sie neu anzuordnen"
 
@@ -1273,7 +1273,7 @@ msgstr "Fehler"
 msgid "Every minute"
 msgstr "Jede Minute"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Alles"
 
@@ -1296,11 +1296,11 @@ msgstr "Alle ausklappen"
 msgid "Expand sidebar"
 msgstr "Seitenleiste erweitern"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "CSV exportieren"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Daten exportieren"
 
@@ -1320,7 +1320,7 @@ msgstr "Extra groß"
 msgid "Failed to add account"
 msgstr "Konto konnte nicht hinzugefügt werden"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Spalte konnte nicht hinzugefügt werden"
 
@@ -1331,8 +1331,8 @@ msgstr "Spalte konnte nicht hinzugefügt werden"
 msgid "Failed to copy"
 msgstr "Kopieren fehlgeschlagen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "CRM konnte nicht kopiert werden"
 
@@ -1374,7 +1374,7 @@ msgstr "Anhang konnte nicht gelöscht werden"
 msgid "Failed to delete class"
 msgstr "Klasse konnte nicht gelöscht werden"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Spalte konnte nicht gelöscht werden"
 
@@ -1402,7 +1402,7 @@ msgstr "Option konnte nicht gelöscht werden"
 msgid "Failed to delete view"
 msgstr "Ansicht konnte nicht gelöscht werden"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Daten konnten nicht exportiert werden"
 
@@ -1477,7 +1477,7 @@ msgid "Failed to load video"
 msgstr "Video konnte nicht geladen werden"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Verschieben fehlgeschlagen"
 
@@ -1485,7 +1485,7 @@ msgstr "Verschieben fehlgeschlagen"
 msgid "Failed to post comment"
 msgstr "Kommentar konnte nicht gepostet werden"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Spalten konnten nicht neu angeordnet werden"
 
@@ -1498,7 +1498,7 @@ msgstr "Datei konnte nicht gelesen werden"
 msgid "Failed to remove access"
 msgstr "Zugriff konnte nicht entfernt werden"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Spalte konnte nicht umbenannt werden"
 
@@ -1540,8 +1540,8 @@ msgstr "Zugriffsebene konnte nicht festgelegt werden"
 msgid "Failed to subscribe"
 msgstr "Abonnement fehlgeschlagen"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Abbestellen fehlgeschlagen"
 
@@ -1678,8 +1678,8 @@ msgid "Hot"
 msgstr "Heiß"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "ID"
 
@@ -1806,7 +1806,7 @@ msgid "Loading item details"
 msgstr "Elementdetails werden geladen"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Wird geladen..."
 
@@ -1913,16 +1913,16 @@ msgstr "Wird auf {0} verschoben"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "Name"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "Der Name darf keine Zeichen < oder > enthalten"
 
@@ -1933,8 +1933,8 @@ msgstr "Name ist erforderlich"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "Der Name darf höchstens 1000 Zeichen lang sein"
 
@@ -1944,8 +1944,8 @@ msgid "Network error"
 msgstr "Netzwerkfehler"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Neu"
 
@@ -1955,7 +1955,7 @@ msgid "New"
 msgstr "Neueste"
 
 #. placeholder {0}: String(className)
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "Neue/r {0}"
 
@@ -2026,7 +2026,7 @@ msgstr "Es können noch keine Elementtypen erstellt werden. Erstellen Sie zunäc
 msgid "No matching objects"
 msgstr "Keine passenden Objekte"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Keine Objekte zum Exportieren."
 
@@ -2169,7 +2169,7 @@ msgstr "Navigation öffnen"
 msgid "Open option actions"
 msgstr "Optionsaktionen öffnen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Seitenaktionen öffnen"
 
@@ -2208,7 +2208,7 @@ msgstr "Eigentümer"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Übergeordnet"
 
@@ -2237,7 +2237,7 @@ msgstr "Muster (Regex)"
 msgid "People"
 msgstr "Personen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "Bitte fügen Sie dem CRM-Design eine oder mehrere Klassen hinzu."
 
@@ -2314,7 +2314,7 @@ msgstr "Erhöht"
 msgid "Re-link your accounts on this server"
 msgstr "Konten auf diesem Server erneut verknüpfen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Spalten neu anordnen"
 
@@ -2549,7 +2549,7 @@ msgstr "Samstag"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Speichern"
 
@@ -2699,8 +2699,8 @@ msgstr "Zugriff wird festgelegt..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Einstellungen"
 
@@ -2880,7 +2880,7 @@ msgstr "Die Kamera wird bereits verwendet"
 msgid "The camera request was not answered"
 msgstr "Die Kamera-Anfrage wurde nicht beantwortet"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "Die Kopie ist möglicherweise unvollständig. Prüfen Sie sie, bevor Sie sie verwenden."
 
@@ -2926,7 +2926,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Dadurch werden „{0}“ und alle zugehörigen Objekte, Kommentare und Anhänge dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Dadurch wird „{0}“ aus Ihrer Seitenleiste entfernt und Aktualisierungen für dieses CRM werden gestoppt."
 
@@ -3061,22 +3061,22 @@ msgid "Unknown"
 msgstr "Unbekannt"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Abbestellen"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
 msgstr "CRM abbestellen?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Abbestellt"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Wird abbestellt..."
 
@@ -3171,7 +3171,7 @@ msgstr "Ansichtssteuerungen"
 msgid "View only"
 msgstr "Nur Ansicht"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Anzeigeoptionen"
 
