@@ -3447,8 +3447,33 @@ def get_object_display(crm, obj, object_id):
 	obj_title = title_row["value"] if title_row else ""
 	return crm["name"] + " - " + obj_title if obj_title else crm["name"]
 
-def notify_watchers(object_id, crm_id, local_identity, user_id, body):
-	"""Notify local user if they watch this object and didn't make the change."""
+# occurrence(version, updated=None) -> the change of an object a watcher's
+# notification is keyed on (notify_watchers): its version (version_take), which
+# every event and answer of one change carries, else, from an owner that
+# predates versions, the owner's time for it; empty from one that sends
+# neither.
+def occurrence(version, updated=None):
+	if version != None:
+		return "version:" + str(version)
+	if updated:
+		return "time:" + str(updated)
+	return ""
+
+# link_change(kind, target, linktype, created) -> the change a link's adding or
+# removing (kind "link" or "unlink") is to its source, for notify_watchers: the
+# link, (target, linktype), and the owner's time for it, which tells a link
+# apart from one added again after a removal.
+def link_change(kind, target, linktype, created):
+	return kind + ":" + target + ":" + linktype + (":" + str(created) if created else "")
+
+def notify_watchers(object_id, crm_id, local_identity, user_id, body, change):
+	"""Notify local user if they watch this object and didn't make the change.
+
+	change names the one change told of - occurrence() for an edit, the
+	comment's id, the link, the deletion - from what every delivery of it
+	carries. The notifications app counts an event id once, so each delivery
+	of one change is one notification and the next change another. Empty, from
+	a sender that names none, keys it on the object alone."""
 	if local_identity == user_id:
 		return
 	watching = mochi.db.exists("select 1 from watchers where object=? and user=?", object_id, local_identity)
@@ -3464,10 +3489,11 @@ def notify_watchers(object_id, crm_id, local_identity, user_id, body):
 	fp = mochi.entity.fingerprint(crm_id)
 	url = "/crm/" + fp + "/" + object_id if fp else "/crm"
 	mochi.log.debug("notify_watchers: notifying " + str(local_identity) + " about " + str(object_id))
-	notify("update/modified", crm_id, title, body, url, event_id="update/modified:" + object_id)
+	notify("update/modified", crm_id, title, body, url, event_id="update/modified:" + object_id + (":" + change if change else ""))
 
-def notify_mentions(object_id, crm_id, content, author_id, author_name):
-	"""Notify each @mentioned subscriber on their OWN host.
+def notify_mentions(object_id, crm_id, content, author_id, author_name, comment):
+	"""Notify each @mentioned subscriber on their OWN host, naming the comment
+	that mentions them, which keys the notification (event_mention_notify).
 
 	notify() writes into the calling principal's notification store - there is
 	no recipient argument - so raising it here would tell the comment's author
@@ -3496,7 +3522,7 @@ def notify_mentions(object_id, crm_id, content, author_id, author_name):
 		if name and ("@[" + name + "]").lower() in content_lower:
 			mochi.message.send(
 				{"from": crm_id, "to": sub["id"], "service": "crm", "event": "mention/notify"},
-				{"object": object_id, "title": title, "excerpt": excerpt, "author": author_name}
+				{"object": object_id, "comment": comment, "title": title, "excerpt": excerpt, "author": author_name}
 			)
 
 def mention_text(value, maximum):
@@ -3524,7 +3550,14 @@ def event_mention_notify(e):
 	fp = mochi.entity.fingerprint(crm_id)
 	url = "/crm/" + fp + "/" + object_id if (fp and object_id) else ("/crm/" + fp if fp else "/crm")
 	body = mochi.app.label("notifications.body.mentioned_you", author=author, excerpt=excerpt)
-	notify("mention", crm_id, title, body, url, event_id="mention:" + (object_id or crm_id))
+	# Keyed on the comment that mentions, so a second comment's mention counts
+	# and a redelivery of one does not; a sender that predates naming the
+	# comment keys it on the object alone.
+	key = "mention:" + (object_id or crm_id)
+	comment = e.content("comment")
+	if object_id and identifier(comment):
+		key += ":" + comment
+	notify("mention", crm_id, title, body, url, event_id=key)
 
 # Whether a move may promote the object in row (its id, class and parent, read
 # under the move's lock) to the top level: one already there is left as it is,
@@ -4370,7 +4403,7 @@ def object_move(crm_id, row, move, user_id, notify=False):
 	rank_broadcast(crm_id, ranks, now, user_id, events)
 	events_commit(crm_id, events, handle)
 	if updated_values and notify:
-		notify_watchers(object_id, crm_id, get_owner_identity(crm_id), user_id, mochi.app.label("notifications.body.updated"))
+		notify_watchers(object_id, crm_id, get_owner_identity(crm_id), user_id, mochi.app.label("notifications.body.updated"), occurrence(version))
 
 	# The values the move wrote on the object, those its new parent gave it
 	# first, for the subscriber that forwarded it to write as they are.
@@ -5058,7 +5091,7 @@ def action_comment_create(a):
 	if attachments:
 		comment_event["attachments"] = [{"id": att["id"], "name": att["name"], "size": att["size"], "content_type": att.get("type", ""), "rank": att.get("rank", 0), "created": att.get("created", now)} for att in attachments]
 	broadcast_event(crm_id, "comment/create", comment_event)
-	notify_mentions(object_id, crm_id, content, a.user.identity.id, a.user.identity.name)
+	notify_mentions(object_id, crm_id, content, a.user.identity.id, a.user.identity.name, comment_id)
 
 	return {"data": {
 		"id": comment_id, "parent": parent,
@@ -8794,7 +8827,7 @@ def event_object_update(e):
 		user = e.content("user") or ""
 		local_id = e.header("to")
 		if local_id:
-			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"))
+			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"), occurrence(version, incoming))
 
 # owner_time(value) -> int or None: an owner's updated time as an event or an
 # answer carries it, an integer or its string; None for anything else.
@@ -8892,7 +8925,7 @@ def event_object_delete(e):
 	user = e.content("user") or ""
 	local_id = e.header("to")
 	if local_id:
-		notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.deleted"))
+		notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.deleted"), "deleted")
 	delete_object_local(crm_id, object_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
@@ -8965,11 +8998,14 @@ def event_values_update(e):
 									title = get_object_display(crm, obj, object_id)
 									fp2 = mochi.entity.fingerprint(crm_id)
 									url = "/crm/" + fp2 + "/" + object_id if fp2 else "/crm"
-									notify("assignment", crm_id, title, mochi.app.label("notifications.body.assigned_to_you"), url, event_id="assignment:" + object_id + ":" + local_id)
+									# Keyed on the change that assigns, so an
+									# assignment after an unassignment counts.
+									change = occurrence(version, updated)
+									notify("assignment", crm_id, title, mochi.app.label("notifications.body.assigned_to_you"), url, event_id="assignment:" + object_id + ":" + local_id + (":" + change if change else ""))
 							# Auto-watch on assignment
 							row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": mochi.time.now()})
 			if not assigned:
-				notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"))
+				notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"), occurrence(version, updated))
 
 # Activity row replicated from owner — insert with the same UID so the
 # activity table converges across hosts. If the referenced object isn't
@@ -9050,10 +9086,17 @@ def event_comment_submit(e):
 	# which carries on with what follows rather than leave the comment
 	# unannounced.
 	now = mochi.time.now()
-	landed = mochi.db.row("select object, author from comments where id=?", comment_id)
+	landed = mochi.db.row("select object, author, parent, name, content, created from comments where id=?", comment_id)
 	if landed:
 		if landed["object"] != object_id or landed["author"] != sender:
 			return
+		# The redelivery carries on with the comment as it landed, not as this
+		# frame words it: told to watchers and read for mentions, the frame's
+		# text would name people the stored comment never named and rewrite the
+		# notices its first delivery sent.
+		parent = landed["parent"]
+		name = landed["name"]
+		content = landed["content"]
 	elif identifier_held(comment_id):
 		return
 	else:
@@ -9074,7 +9117,7 @@ def event_comment_submit(e):
 	comment_event = {
 		"crm": crm_id, "object": object_id, "id": comment_id,
 		"parent": parent, "author": sender, "name": name,
-		"content": content.strip(), "created": now, "user": sender
+		"content": content.strip(), "created": landed["created"] if landed else now, "user": sender
 	}
 	if attachments:
 		comment_event["attachments"] = attachments
@@ -9082,10 +9125,10 @@ def event_comment_submit(e):
 	# Notify watchers
 	owner_id = get_owner_identity(crm_id)
 	excerpt = content.strip()[:80]
-	notify_watchers(object_id, crm_id, owner_id, sender, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt))
+	notify_watchers(object_id, crm_id, owner_id, sender, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt), "comment:" + comment_id)
 	# A subscriber's comment can name someone too. Without this, being
 	# mentioned only notified you when the CRM's owner typed it.
-	notify_mentions(object_id, crm_id, content, sender, name)
+	notify_mentions(object_id, crm_id, content, sender, name, comment_id)
 
 # Attachment submitted by subscriber
 def event_attachment_submit(e):
@@ -9201,7 +9244,7 @@ def event_comment_create(e):
 				row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": number(e.content("created")) or mochi.time.now()})
 			name = text(e.content("name")) or mochi.app.label("notifications.mention.author_unknown")
 			excerpt = text(e.content("content"))[:80]
-			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt))
+			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt), "comment:" + comment_id)
 
 # Comment updated
 # The object a comment belongs to, so a comment push can name it - the
@@ -9269,7 +9312,7 @@ def event_link_create(e):
 		local_id = e.header("to")
 		source = e.content("source")
 		if source and local_id:
-			notify_watchers(source, crm_id, local_id, user, mochi.app.label("notifications.body.link_added"))
+			notify_watchers(source, crm_id, local_id, user, mochi.app.label("notifications.body.link_added"), link_change("link", target, link_type(e.content("linktype")), number(e.content("created"))))
 
 # Link deleted
 def event_link_delete(e):
@@ -9866,10 +9909,10 @@ def do_comment_create(crm_id, crm, params, user_id, user_name):
 	# Notify owner if watching
 	owner_id = get_owner_identity(crm_id)
 	excerpt = (content.strip())[:80]
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.commented", name=user_name, excerpt=excerpt))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.commented", name=user_name, excerpt=excerpt), "comment:" + comment_id)
 	# Mentions fire here, where the owner-side and P2P comment paths converge, so a
 	# subscriber's mention notifies too.
-	notify_mentions(object_id, crm_id, content, user_id, user_name)
+	notify_mentions(object_id, crm_id, content, user_id, user_name, comment_id)
 	return {"id": comment_id, "author": user_id, "name": user_name,
 			"content": content.strip(), "created": now}
 
@@ -10017,7 +10060,7 @@ def do_object_update(crm_id, crm, params, user_id):
 		return answer
 	# Notify owner if watching
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"), occurrence(answer.get("version")))
 	# What it wrote, with its time, which the subscriber that forwarded it
 	# stamps its copy with, as a move's answer carries.
 	return answer
@@ -10031,7 +10074,7 @@ def do_object_delete(crm_id, crm, params, user_id):
 		return {"error": "errors.object_not_found", "code": 404}
 	# Notify owner before cascade (watchers get deleted in cascade)
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.deleted"))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.deleted"), "deleted")
 	delete_object_cascade(crm_id, object_id, user_id)
 	return {"success": True}
 
@@ -10285,7 +10328,7 @@ def do_values_set(crm_id, crm, params, user_id):
 	if written:
 		# Notify owner if watching
 		owner_id = get_owner_identity(crm_id)
-		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
+		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"), occurrence(version))
 		values_watch(object_id, written, field_types, now)
 	# What it wrote, with its time and the object's version, which the
 	# subscriber that forwarded it writes (values_answer).
@@ -10317,7 +10360,7 @@ def do_value_set(crm_id, crm, params, user_id):
 	if written:
 		# Notify owner if watching
 		owner_id = get_owner_identity(crm_id)
-		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
+		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"), occurrence(version))
 		values_watch(object_id, written, {field_id: field_row["fieldtype"]}, now)
 	# What it wrote, as do_values_set answers.
 	answer = {"success": True, "values": written, "updated": now}
@@ -10352,7 +10395,7 @@ def do_link_create(crm_id, crm, params, user_id):
 	})
 	# Notify owner if watching
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_added"))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_added"), link_change("link", target_id, linktype, now))
 	return {"success": True}
 
 def do_link_delete(crm_id, crm, params, user_id):
@@ -10361,14 +10404,18 @@ def do_link_delete(crm_id, crm, params, user_id):
 	linktype = params.get("linktype")
 	if not object_id or not target_id or not linktype:
 		return {"error": "errors.object_target_and_linktype_are_required", "code": 400}
+	# The link removed, read first: its time names the removal, and a repeat of
+	# the request, which finds none, tells the owner of nothing.
+	link = mochi.db.row("select created from links where crm=? and source=? and target=? and linktype=?", crm_id, object_id, target_id, linktype)
 	row_remove("links", "crm=? and source=? and target=? and linktype=?", [crm_id, object_id, target_id, linktype])
 	broadcast_event(crm_id, "link/delete", {
 		"crm": crm_id, "source": object_id,
 		"target": target_id, "linktype": linktype, "user": user_id
 	})
 	# Notify owner if watching
-	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_removed"))
+	if link:
+		owner_id = get_owner_identity(crm_id)
+		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_removed"), link_change("unlink", target_id, linktype, link["created"]))
 	return {"success": True}
 
 # Attachment helper
