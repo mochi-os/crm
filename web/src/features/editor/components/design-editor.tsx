@@ -469,9 +469,10 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
     if (!classId) return
 
     try {
-      if (parents.length > 0) {
-        await setHierarchyMutation.mutateAsync({ classId, parents })
-      }
+      // Always sent, an empty list among them: the server's default for a
+      // class created without one is top level, which the dialog may not
+      // have shown.
+      await setHierarchyMutation.mutateAsync({ classId, parents })
 
       // Create each non-title field (title is auto-created by the backend)
       for (const field of pendingFields) {

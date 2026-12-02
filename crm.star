@@ -510,11 +510,11 @@ def rank_midpoint(a, b):
 
 def rank_canonical(key):
 	# True if key is a valid canonical fractional-index key, vs an integer rank
-	# from before keys were canonical (read from the database as a Starlark int,
-	# or as a numeric string). Kept for good: a copy stores an unusable key an
-	# owner sends as an integer (rank_copy), and a server whose own data predates
-	# canonical keys may still hold one, so a key read back is never assumed
-	# canonical.
+	# from before keys were canonical (sent by an owner as a number, or stored
+	# by a copy as digits, rank_copy). Kept for good: a copy stores an unusable
+	# key an owner sends as an integer, so a key read back is never assumed
+	# canonical. The keys a server held before keys were canonical were rewritten
+	# by rank_rebuild.
 	if key == None or type(key) != "string" or len(key) == 0:
 		return False
 	if RANK_HEADERS.find(key[0]) < 0:
@@ -586,9 +586,50 @@ def rank_valid(key):
 
 # rank_copy(value) -> the key a copy stores for an object its owner sends whole
 # (a create, its answer, a sync): a valid key as it is, and anything else as an
-# integer from before keys were canonical, 0 when it is not one.
+# integer from before keys were canonical, 0 when it is not one. The column is
+# text, so the integer is written as twenty digits, offset to be positive: such
+# keys then order as their numbers do, and before every canonical key, whose
+# first character is a letter.
 def rank_copy(value):
-	return value if rank_valid(value) else safe_int(value)
+	if rank_valid(value):
+		return value
+	number = max(-RANK_OFFSET, min(RANK_OFFSET - 1, safe_int(value))) + RANK_OFFSET
+	digits = str(number)
+	return "0" * (20 - len(digits)) + digits
+
+# The offset rank_copy adds to an integer key: half of twenty digits' range.
+RANK_OFFSET = 10000000000000000000
+
+# rank_rebuild() makes objects.rank the text column its keys are, for a database
+# made when it was declared an integer, and gives every object a key that is
+# not a valid one (rank_valid) - an integer from before keys were canonical,
+# or anything else - a canonical key in the place it holds in its CRM's order:
+# between the valid keys either side of it (rank_spread). SQLite orders
+# integers before text, so the integers come first, as they did. Objects are
+# referenced by foreign keys, so the table is not rebuilt: the column is
+# renamed, a text one added and filled, and the old one dropped, its index
+# with it.
+def rank_rebuild():
+	mochi.db.execute("alter table objects rename column rank to legacy")
+	mochi.db.execute("alter table objects add column rank text not null default ''")
+	mochi.db.execute("update objects set rank=legacy")
+	for crm in mochi.db.rows("select distinct crm from objects") or []:
+		rows = mochi.db.rows("select id, legacy from objects where crm=? order by legacy asc, created desc, id desc", crm["crm"]) or []
+		run = []
+		previous = None
+		for row in list(rows) + [None]:
+			key = row["legacy"] if row else None
+			if row and not rank_valid(key):
+				run.append(row["id"])
+				continue
+			if run:
+				for object_id, fresh in zip(run, rank_spread(previous, key, len(run))):
+					mochi.db.execute("update objects set rank=? where id=?", fresh, object_id)
+				run = []
+			previous = key
+	mochi.db.execute("drop index if exists objects_rank")
+	mochi.db.execute("alter table objects drop column legacy")
+	mochi.db.execute("create index if not exists objects_rank on objects(crm, rank)")
 
 # rank_transaction(object_id) -> an open transaction holding the database's
 # write lock, which a key is minted under: two moves, or a move and a create,
@@ -962,6 +1003,12 @@ def database_upgrade(version):
 		# column list.
 		if "sent" not in [c["name"] for c in mochi.db.table("subscribers")]:
 			mochi.db.execute("alter table subscribers add column sent integer not null default 0")
+	if version == 16:
+		# objects.rank holds fractional-index keys, text, but was declared an
+		# integer; the keys from before keys were canonical become canonical
+		# ones in the order they had (rank_rebuild).
+		if [c["type"].lower() for c in mochi.db.table("objects") if c["name"] == "rank"] != ["text"]:
+			rank_rebuild()
 
 # Create database with all 18 tables
 def database_create():
@@ -1102,10 +1149,10 @@ def database_create():
 		crm text not null references crms(id),
 		class text not null,
 		parent text not null default '',
-		rank integer not null default 0,
 		created integer not null,
 		updated integer not null,
 		version integer not null default 0,
+		rank text not null default '',
 		foreign key (crm, class) references classes(crm, id)
 	)""")
 	mochi.db.execute("create index if not exists objects_crm on objects(crm)")
@@ -1246,14 +1293,6 @@ def row_remove(table, where, args, handle=None):
 		handle.execute(sql, *args)
 	else:
 		mochi.db.execute(sql, *args)
-	return True
-
-def row_rekey(table, where, args, newkeys):
-	fields = list(newkeys)
-	params = [newkeys[c] for c in fields] + list(args)
-	if not row_bindable(table, params):
-		return False
-	mochi.db.execute("update \"" + table + "\" set " + ", ".join(["\"" + c + "\"=?" for c in fields]) + " where (" + where + ")", *params)
 	return True
 
 def object_merge(row, guard=None):
@@ -2800,26 +2839,29 @@ def action_crm_update(a):
 	name = a.input("name")
 	description = a.input("description")
 
-	now = mochi.time.now()
+	# Every input is judged before the first write, so a refused request
+	# changes nothing that subscribers are not told of.
+	if name and not mochi.text.valid(name, "name"):
+		a.error.label(400, "errors.invalid_name")
+		return
+	if description != None and len(description) > 10000:
+		a.error.label(400, "errors.description_too_long")
+		return
 
-	if name:
-		if not mochi.text.valid(name, "name"):
-			a.error.label(400, "errors.invalid_name")
-			return
-		row_set("crms", "id=?", [crm_id], {"name": name, "updated": now})
-		mochi.entity.update(crm_id, name=name)
-
-	if a.input("description") != None:
-		if len(description) > 10000:
-			a.error.label(400, "errors.description_too_long")
-			return
-		row_set("crms", "id=?", [crm_id], {"description": description, "updated": now})
-		mochi.entity.update(crm_id, data=description)
 	update = {"crm": crm_id}
+	changes = {}
 	if name:
-		update["name"] = name
-	if a.input("description") != None:
-		update["description"] = description
+		changes["name"] = name
+	if description != None:
+		changes["description"] = description
+	if changes:
+		update.update(changes)
+		changes["updated"] = mochi.time.now()
+		row_set("crms", "id=?", [crm_id], changes)
+	if name:
+		mochi.entity.update(crm_id, name=name)
+	if description != None:
+		mochi.entity.update(crm_id, data=description)
 	broadcast_event(crm_id, "crm/update", update)
 
 	return {"data": {"success": True}}
@@ -3127,6 +3169,16 @@ def forward_to_owner(a, crm_id, action, params, handled=None):
 		# The error field is a label key; resolve it in the requester's language,
 		# with any ICU args the owner returned alongside it.
 		a.error.label(remote_status(result, 500), result["error"], **(result.get("args") or {}))
+		return None
+	return {"data": result}
+
+# respond(a, result) -> the owner's HTTP answer for what a do_* helper returned:
+# its error as a translated label under its code, or the result as the data. The
+# owner's action and a forwarded request then run one implementation, which
+# validates every input before its first write.
+def respond(a, result):
+	if result.get("error"):
+		a.error.label(result.get("code", 400), result["error"], **(result.get("args") or {}))
 		return None
 	return {"data": result}
 
@@ -3641,14 +3693,7 @@ def delete_object_cascade(crm_id, object_id, user=""):
 	parents that loops back on itself is walked once rather than without end."""
 	order = tree_collect("select id from objects where parent=? and crm=?", object_id, crm_id, mochi.db.row("select count(*) as n from objects where crm=?", crm_id)["n"])
 	for id in reversed(order):
-		attachment_clear(id)
-		row_remove("watchers", "object=?", [id])
-		mochi.db.execute("delete from activity where object=?", id)
-		delete_object_comments(id, crm_id)
-		row_remove("values", "object=?", [id])
-		row_remove("links", "source=? or target=?", [id, id])
-		row_remove("objects", "id=?", [id])
-		# Broadcast delete event for each object
+		delete_object_local(crm_id, id)
 		broadcast_event(crm_id, "object/delete", {"crm": crm_id, "id": id, "user": user})
 
 # Delete an object's attachments, or with kind "comment" a comment's. `preserve`
@@ -3665,6 +3710,12 @@ def prune_attachments(object_id, crm_id, preserve, kind="object"):
 	if kept:
 		mochi.log.debug("prune_attachments: kept " + str(kept) + " locally-stored attachment(s) for " + str(object_id))
 
+# delete_object_local(crm_id, object_id, preserve=False) deletes one object and
+# every row hanging off it, children of the object row before it for their
+# foreign keys (activity among them): the owner's delete
+# (delete_object_cascade), a subscriber's own once its owner has agreed, and a
+# replica's object/delete all go through here, so a table added later cannot
+# be left out of one of them.
 def delete_object_local(crm_id, object_id, preserve=False):
 	prune_attachments(object_id, crm_id, preserve)
 	row_remove("watchers", "object=?", [object_id])
@@ -4093,16 +4144,7 @@ def action_object_delete(a):
 		# Bound to this CRM, as an update is: the owner's answer says nothing
 		# about an object another of this user's CRMs holds.
 		if result and object_id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-			# Attachments too. The owner's path clears them in
-			# delete_object_cascade; this branch mirrors that cleanup by hand
-			# and had every table but this one, so a subscriber's copy of the
-			# object went away while its attachment rows and files stayed.
-			attachment_clear(object_id)
-			row_remove("values", "object=?", [object_id])
-			row_remove("watchers", "object=?", [object_id])
-			delete_object_comments(object_id, crm_id)
-			row_remove("links", "source=? or target=?", [object_id, object_id])
-			row_remove("objects", "id=?", [object_id])
+			delete_object_local(crm_id, object_id)
 		return result
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
@@ -5714,78 +5756,10 @@ def action_view_create(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	name = a.input("name")
-	if not name or not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
-	if len(name) > 100:
-		a.error.label(400, "errors.name_too_long")
-		return
-
-	# Cap the view-config strings, matching do_view_create's P2P path so the
-	# owner-side entry point can't store unbounded values either.
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(a.input(vf), 10000):
-			a.error.label(400, "errors.value_too_long")
-			return
-
-	viewtype = a.input("viewtype") or "board"
-	if viewtype not in VIEW_TYPES:
-		a.error.label(400, "errors.invalid_view_type")
-		return
-
-	# Generate view ID from name
-	view_id = structural_id(name)
-	if not view_id:
-		a.error.label(400, "errors.invalid_name")
-		return
-
-	# Check if ID already exists
-	existing = mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id)
-	if existing:
-		a.error.label(400, "errors.view_name_taken")
-		return
-
-	filter_str = a.input("filter") or ""
-	columns = a.input("columns") or ""
-	if viewtype == "board" and not columns:
-		a.error.label(400, "errors.columns_field_is_required_for_board_views")
-		return
-	rows = a.input("rows") or ""
-	view_classes = a.input("classes") or ""
-	if view_classes_invalid(crm_id, view_classes):
-		a.error.label(400, "errors.class_not_found")
-		return
-	fields = a.input("fields") or view_fields_default(crm_id, view_classes)
-	sort = a.input("sort") or ""
-	direction = a.input("direction") or "asc"
-	border = a.input("border") or ""
-
-	# Assign next rank
-	next_rank = mochi.db.row("select coalesce(max(rank), -1) + 1 as r from views where crm=?", crm_id)
-	rank = next_rank["r"] if next_rank else 0
-
-	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border})
-
-	# Add fields to junction table
-	for i, field in enumerate(fields.split(",")):
-		if field.strip():
-			row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-
-	# Add classes to junction table
-	if view_classes:
-		for cls_id in [c.strip() for c in view_classes.split(",") if c.strip()]:
-			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-
-	payload = view_payload(crm_id, view_id)
-	if payload:
-		broadcast_event(crm_id, "view/create", payload)
-
-	return {"data": {
-		"id": view_id,
-		"name": name.strip(),
-		"viewtype": viewtype
-	}}
+	params = {"name": a.input("name")}
+	for key in ["viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "classes", "border"]:
+		params[key] = a.input(key) or ""
+	return respond(a, do_view_create(crm_id, crm, params))
 
 def action_view_update(a):
 
@@ -5799,93 +5773,19 @@ def action_view_update(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "view": a.input("view")}
+	for k in ["name", "viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "classes", "border"]:
+		if a.input(k) != None:
+			params[k] = a.input(k)
+
 	if crm["owner"] != 1:
-		params = {"crm": crm_id, "view": a.input("view")}
-		for k in ["name", "viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "classes", "border"]:
-			if a.input(k) != None:
-				params[k] = a.input(k)
 		return forward_to_owner(a, crm_id, "view/update", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	view_id = a.input("view")
-	if not view_id:
-		a.error.label(400, "errors.view_id_required")
-		return
-
-	view = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if not view:
-		a.error.label(404, "errors.view_not_found")
-		return
-
-	# Cap the view-config strings, matching do_view_update's P2P path so the
-	# owner-side entry point can't store unbounded values either.
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(a.input(vf), 10000):
-			a.error.label(400, "errors.value_too_long")
-			return
-	if view_classes_invalid(crm_id, a.input("classes")):
-		a.error.label(400, "errors.class_not_found")
-		return
-
-	# Update fields if provided
-	name = a.input("name")
-	viewtype = a.input("viewtype")
-	filter_str = a.input("filter")
-	columns = a.input("columns")
-	rows = a.input("rows")
-	fields = a.input("fields")
-	sort = a.input("sort")
-	direction = a.input("direction")
-
-	if a.input("name") != None and name.strip() != "":
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"name": name.strip()})
-	if a.input("viewtype") != None and viewtype != "":
-		if viewtype not in VIEW_TYPES:
-			a.error.label(400, "errors.invalid_view_type")
-			return
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"viewtype": viewtype})
-	if a.input("filter") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"filter": filter_str})
-	if a.input("columns") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"columns": columns})
-	if a.input("rows") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rows": rows})
-	if a.input("fields") != None:
-		# Delete existing fields and insert new ones
-		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-		for i, field in enumerate(fields.split(",")):
-			if field.strip():
-				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if a.input("sort") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"sort": sort})
-	if a.input("direction") != None and direction != "":
-		if direction not in VIEW_DIRECTIONS:
-			a.error.label(400, "errors.invalid_direction")
-			return
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"direction": direction})
-	border = a.input("border")
-	if a.input("border") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"border": border})
-	# Update view classes if provided (comma-separated list of class IDs, empty string = all classes)
-	view_classes_input = a.input("classes")
-	if a.input("classes") != None:
-		# Delete existing view classes
-		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-		# Insert new view classes
-		if view_classes_input:
-			cls_ids = [c.strip() for c in view_classes_input.split(",") if c.strip()]
-			for cls_id in cls_ids:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-
-	# Read back updated view for broadcast
-	payload = view_payload(crm_id, view_id)
-	if payload:
-		broadcast_event(crm_id, "view/update", payload)
-
-	return {"data": {"success": True}}
+	return respond(a, do_view_update(crm_id, crm, params))
 
 def action_view_delete(a):
 
@@ -5908,23 +5808,7 @@ def action_view_delete(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	view_id = a.input("view")
-	if not view_id:
-		a.error.label(400, "errors.view_id_required")
-		return
-
-	# Don't allow deleting the last view
-	count = mochi.db.row("select count(*) as cnt from views where crm=?", crm_id)
-	if count and count["cnt"] <= 1:
-		a.error.label(400, "errors.cannot_delete_the_last_view")
-		return
-
-	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-	row_remove("views", "crm=? and id=?", [crm_id, view_id])
-	broadcast_event(crm_id, "view/delete", {"crm": crm_id, "id": view_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_view_delete(crm_id, crm, {"view": a.input("view")}))
 
 def action_view_reorder(a):
 
@@ -6342,126 +6226,19 @@ def action_field_update(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field")}
+	for k in FIELD_ATTRIBUTES:
+		if a.input(k) != None:
+			params[k] = a.input(k)
+
 	if crm["owner"] != 1:
-		params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field")}
-		for k in FIELD_ATTRIBUTES:
-			if a.input(k) != None:
-				params[k] = a.input(k)
 		return forward_to_owner(a, crm_id, "field/update", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	field_row = mochi.db.row("select * from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if not field_row:
-		a.error.label(404, "errors.field_not_found")
-		return
-
-	# Update fields if provided
-	update_data = {"crm": crm_id, "class": class_id, "id": field_id}
-
-	# The P2P twin caps every attribute; this path stored them unbounded.
-	if check_length(a.input("name"), 100):
-		a.error.label(400, "errors.name_too_long")
-		return
-	if check_length(a.input("flags"), 200) or check_length(a.input("id"), 100):
-		a.error.label(400, "errors.value_too_long")
-		return
-	for k in ["min", "max", "pattern", "prefix", "suffix", "format", "position"]:
-		if check_length(a.input(k), 1000):
-			a.error.label(400, "errors.value_too_long")
-			return
-
-	if a.input("name") != None:
-		name = a.input("name").strip()
-		if not name:
-			a.error.label(400, "errors.name_is_required")
-			return
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"name": name})
-		update_data["name"] = name
-	if a.input("flags") != None:
-		flags = a.input("flags")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"flags": flags})
-		update_data["flags"] = flags
-	if a.input("multi") != None:
-		multi_val = 1 if a.input("multi") in ("1", "true") else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"multi": multi_val})
-		update_data["multi"] = multi_val
-	if a.input("card") != None:
-		card_val = 1 if a.input("card") in ("1", "true") else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"card": card_val})
-		update_data["card"] = card_val
-	if a.input("min") != None:
-		min_val = a.input("min")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"min": min_val})
-		update_data["min"] = min_val
-	if a.input("max") != None:
-		max_val = a.input("max")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"max": max_val})
-		update_data["max"] = max_val
-	if a.input("pattern") != None:
-		pattern = a.input("pattern")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"pattern": pattern})
-		update_data["pattern"] = pattern
-	if a.input("minlength") != None:
-		minlength = safe_int(a.input("minlength"))
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"minlength": minlength})
-		update_data["minlength"] = minlength
-	if a.input("maxlength") != None:
-		maxlength = safe_int(a.input("maxlength"))
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"maxlength": maxlength})
-		update_data["maxlength"] = maxlength
-	if a.input("prefix") != None:
-		prefix = a.input("prefix")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"prefix": prefix})
-		update_data["prefix"] = prefix
-	if a.input("suffix") != None:
-		suffix = a.input("suffix")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"suffix": suffix})
-		update_data["suffix"] = suffix
-	if a.input("format") != None:
-		format_str = a.input("format")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"format": format_str})
-		update_data["format"] = format_str
-	if a.input("position") != None:
-		position = a.input("position")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"position": position})
-		update_data["position"] = position
-	if a.input("rows") != None:
-		rows_val = safe_int(a.input("rows"), 1)
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rows": rows_val})
-		update_data["rows"] = rows_val
-
-	# Rename field ID if requested
-	if a.input("id") != None:
-		new_id = a.input("id").strip().lower()
-		if not new_id:
-			a.error.label(400, "errors.field_id_cannot_be_empty")
-			return
-		if new_id != field_id:
-			# Validate: lowercase alphanumeric + underscores only
-			for ch in new_id.elems():
-				if ch != "_" and not ch.isalnum():
-					a.error.label(400, "errors.invalid_field_id")
-					return
-			# Check for duplicates
-			if mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
-				a.error.label(400, "errors.a_field_with_this_id_already_exists")
-				return
-			rename_field_id(crm_id, class_id, field_id, new_id)
-			update_data["previous"] = field_id
-			update_data["id"] = new_id
-
-	broadcast_event(crm_id, "field/update", update_data)
-
-	return {"data": {"success": True}}
+	return respond(a, do_field_update(crm_id, crm, params))
 
 def action_field_delete(a):
 
@@ -6485,16 +6262,7 @@ def action_field_delete(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	field_remove(crm_id, class_id, field_id)
-	broadcast_event(crm_id, "field/delete", {"crm": crm_id, "class": class_id, "id": field_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_field_delete(crm_id, crm, {"class": a.input("class"), "field": a.input("field")}))
 
 def action_field_reorder(a):
 
@@ -6663,50 +6431,7 @@ def action_option_update(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	option_id = a.input("option")
-	if not class_id or not field_id or not option_id:
-		a.error.label(400, "errors.option_id_required")
-		return
-
-	option_row = mochi.db.row("select * from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
-	if not option_row:
-		a.error.label(404, "errors.option_not_found")
-		return
-
-	name = a.input("name")
-	colour = a.input("colour")
-	icon = a.input("icon")
-
-	if a.input("name") != None:
-		if not name or not name.strip():
-			a.error.label(400, "errors.name_is_required")
-			return
-		if len(name) > 100:
-			a.error.label(400, "errors.name_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"name": name.strip()})
-	if a.input("colour") != None:
-		if len(colour) > 20:
-			a.error.label(400, "errors.colour_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"colour": colour})
-	if a.input("icon") != None:
-		if len(icon) > 100:
-			a.error.label(400, "errors.icon_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"icon": icon})
-	update_data = {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id}
-	if a.input("name") != None:
-		update_data["name"] = name.strip()
-	if a.input("colour") != None:
-		update_data["colour"] = colour
-	if a.input("icon") != None:
-		update_data["icon"] = icon
-	broadcast_event(crm_id, "option/update", update_data)
-
-	return {"data": {"success": True}}
+	return respond(a, do_option_update(crm_id, crm, {"class": a.input("class"), "field": a.input("field"), "option": a.input("option"), "name": a.input("name"), "colour": a.input("colour"), "icon": a.input("icon")}))
 
 def action_option_delete(a):
 
@@ -9659,9 +9384,9 @@ def event_view_delete(e):
 	view_id = e.content("id")
 	if not view_id:
 		return
-	row_remove("views", "id=? and crm=?", [view_id, crm_id])
-	row_remove("view_fields", "view=? and crm=?", [view_id, crm_id])
-	row_remove("view_classes", "view=? and crm=?", [view_id, crm_id])
+	if type(view_id) != "string":
+		return
+	view_remove(crm_id, view_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "view/delete", "crm": crm_id, "id": view_id})
@@ -9787,7 +9512,9 @@ def event_field_update(e):
 	# rename's key part-way or merge two fields.
 	previous = e.content("previous")
 	if type(previous) == "string" and not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id):
-		rename_field_id(crm_id, class_id, previous, field_id)
+		handle = mochi.db.transaction()
+		field_rename(crm_id, class_id, previous, field_id, handle)
+		handle.commit()
 	# The rename has already happened, so attribute changes address the new id.
 	current_id = field_id
 	name = e.content("name")
@@ -9843,9 +9570,11 @@ def event_field_delete(e):
 		return
 	class_id = e.content("class")
 	field_id = e.content("id")
-	if not class_id or not field_id:
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
 		return
-	field_remove(crm_id, class_id, field_id)
+	handle = mochi.db.transaction()
+	field_remove(crm_id, class_id, field_id, handle)
+	handle.commit()
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "field/delete", "crm": crm_id, "class": class_id, "id": field_id})
@@ -10200,7 +9929,9 @@ def do_object_create(crm_id, crm, params, user_id):
 	if not class_row:
 		return {"error": "errors.invalid_class", "code": 400}
 	parent = params.get("parent", "")
-	title = params.get("title", "")
+	title = params.get("title") or ""
+	if type(title) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if check_length(title, 500):
 		return {"error": "errors.title_too_long", "code": 400}
 	submitted, problem = create_values(params.get("values"))
@@ -10211,8 +9942,14 @@ def do_object_create(crm_id, crm, params, user_id):
 	if invalid:
 		return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
 
+	# The title is a value of the class's title field, so it meets that
+	# field's type and constraints as any value written to it does.
 	title_field_row = mochi.db.row("select title from classes where crm=? and id=?", crm_id, obj_class)
 	title_field = title_field_row["title"] if title_field_row else ""
+	if title and title_field:
+		invalid = validate_field_value(crm_id, obj_class, title_field, title)
+		if invalid:
+			return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
 	object_id = mochi.uid()
 	now = mochi.time.now()
 	# The key is read and the row written under one lock, so a move or another
@@ -10387,12 +10124,12 @@ def validate_field_value(crm_id, class_id, field_id, value, handle=None):
 			return {"key": "errors.invalid_option"}
 
 	elif ftype == "number":
-		if not mochi.text.valid(value, "numeric"):
+		if not numeral(value):
 			return {"key": "errors.value_not_a_number"}
 		number = float(value)
-		if field["min"] != "" and mochi.text.valid(field["min"], "numeric") and number < float(field["min"]):
+		if numeral(field["min"]) and number < float(field["min"]):
 			return {"key": "errors.value_below_minimum", "args": {"minimum": field["min"]}}
-		if field["max"] != "" and mochi.text.valid(field["max"], "numeric") and number > float(field["max"]):
+		if numeral(field["max"]) and number > float(field["max"]):
 			return {"key": "errors.value_above_maximum", "args": {"maximum": field["max"]}}
 
 	elif ftype == "date":
@@ -10424,6 +10161,14 @@ def validate_field_value(crm_id, class_id, field_id, value, handle=None):
 			return {"key": "errors.invalid_value"}
 
 	return None
+
+# numeral(value) -> whether value is a decimal number float() takes: the numeric
+# form with at most 300 digits before the point. float() raises on one past the
+# largest double, about 309 digits, which would end the handler.
+def numeral(value):
+	if type(value) != "string" or not mochi.text.valid(value, "numeric"):
+		return False
+	return len(value.lstrip("-").split(".")[0]) <= 300
 
 # Whether value is a checklist as clients write one: a JSON list of objects,
 # each with a non-empty string id, a string text and a bool done. Lists stored
@@ -10823,141 +10568,185 @@ def link_type(value):
 		return value
 	return "relates"
 
-# field_remove(crm_id, class_id, field_id): delete a field and every reference
-# to it - the places rename_field_id rewrites. Values on the class's objects,
-# the view_fields rows of the views that show the class, the view columns that
-# name it, and the class's title, which becomes unset. Options go with the
-# field. Activity keeps the id: it is history.
-def field_remove(crm_id, class_id, field_id):
-	mochi.db.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", field_id, crm_id, class_id)
-	for view in views_for_class(crm_id, class_id):
-		row_remove("view_fields", "crm=? and view=? and field=?", [crm_id, view, field_id])
-		for column in ["columns", "rows", "sort", "border"]:
-			row_set("views", "crm=? and id=? and \"" + column + "\"=?", [crm_id, view, field_id], {column: ""})
-	row_set("classes", "crm=? and id=? and title=?", [crm_id, class_id, field_id], {"title": ""})
-	row_remove("options", "crm=? and class=? and field=?", [crm_id, class_id, field_id])
-	row_remove("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id])
+# The columns of a view that each name one field.
+VIEW_FIELD_COLUMNS = ["columns", "rows", "sort", "border"]
 
-# Rename a field ID across all tables that reference it
-def rename_field_id(crm_id, class_id, old_id, new_id):
-	row_rekey("fields", "crm=? and class=? and id=?", [crm_id, class_id, old_id], {"id": new_id})
-	row_rekey("options", "crm=? and class=? and field=?", [crm_id, class_id, old_id], {"field": new_id})
-	# Re-key field old_id -> new_id across this class's objects: re-merge each value under
-	# the new field id and tombstone the old (the merge upsert handles any new_id conflict).
-	for _v in mochi.db.rows("select object, value from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", old_id, crm_id, class_id):
-		row_merge("values", ["object", "field"], {"object": _v["object"], "field": new_id, "value": _v["value"]})
-		row_remove("values", "object=? and field=?", [_v["object"], old_id])
-	# Field ids are scoped to their class (fields is keyed crm+class+id), so two
-	# classes may each own a field called "status". Only views that actually show
-	# this class may be rewritten: a view is bound to classes through
-	# view_classes, and a view with no rows there shows every class.
-	for view in views_for_class(crm_id, class_id):
-		# view_fields is keyed (crm, view, field), so rekeying old_id onto a view
-		# that already lists new_id would collide. The existing row wins - it
-		# carries the rank the user chose for that field.
-		if mochi.db.exists("select 1 from view_fields where crm=? and view=? and field=?", crm_id, view, new_id):
-			row_remove("view_fields", "crm=? and view=? and field=?", [crm_id, view, old_id])
+# field_remove(crm_id, class_id, field_id, handle) deletes a field of a class and
+# every reference to it, within the caller's transaction: the values of the
+# class's objects, its options, the class's title pointer, which becomes unset,
+# and the field's place in every view showing the class that no other class it
+# shows keeps a field of that id for (view_shares). Activity keeps the id: it is
+# history.
+def field_remove(crm_id, class_id, field_id, handle):
+	handle.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", field_id, crm_id, class_id)
+	for view in views_for_class(crm_id, class_id, handle):
+		if view_shares(crm_id, view, class_id, field_id, handle):
+			continue
+		handle.execute("delete from view_fields where crm=? and view=? and field=?", crm_id, view, field_id)
+		for column in VIEW_FIELD_COLUMNS:
+			handle.execute("update views set \"" + column + "\"='' where crm=? and id=? and \"" + column + "\"=?", crm_id, view, field_id)
+	handle.execute("update classes set title='' where crm=? and id=? and title=?", crm_id, class_id, field_id)
+	handle.execute("delete from options where crm=? and class=? and field=?", crm_id, class_id, field_id)
+	handle.execute("delete from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
+
+# field_rename(crm_id, class_id, old_id, new_id, handle) gives a field of a class
+# a new id, within the caller's transaction: a row under the new id copying the
+# old one's columns, then its options, the values of the class's objects, their
+# activity and the class's title pointer moved to it, then the old row deleted.
+# Options reference their field (a foreign key with no update action), so the
+# new row exists before they move and the old one goes after. A view names a
+# field by id for every class it shows, so only a view in which no other class
+# keeps a field of the old id follows the rename (view_shares): rewriting one
+# that does would take that class's field from it.
+def field_rename(crm_id, class_id, old_id, new_id, handle):
+	columns = ", ".join(["\"" + c + "\"" for c in FIELD_COLUMNS if c not in ["class", "id"]])
+	handle.execute("insert into fields (crm, class, id, " + columns + ") select crm, class, ?, " + columns + " from fields where crm=? and class=? and id=?", new_id, crm_id, class_id, old_id)
+	handle.execute("update options set field=? where crm=? and class=? and field=?", new_id, crm_id, class_id, old_id)
+	# A value the class's objects hold under the new id belongs to no field
+	# (the class has none of that id), so it gives way to the moving one.
+	handle.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", new_id, crm_id, class_id)
+	handle.execute("update \"values\" set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
+	handle.execute("update activity set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
+	for view in views_for_class(crm_id, class_id, handle):
+		if view_shares(crm_id, view, class_id, old_id, handle):
+			continue
+		# view_fields is keyed (crm, view, field): a view already listing the
+		# new id keeps that row, with the place the user gave it.
+		if handle.exists("select 1 from view_fields where crm=? and view=? and field=?", crm_id, view, new_id):
+			handle.execute("delete from view_fields where crm=? and view=? and field=?", crm_id, view, old_id)
 		else:
-			row_rekey("view_fields", "crm=? and view=? and field=?", [crm_id, view, old_id], {"field": new_id})
-		for column in ["columns", "rows", "sort", "border"]:
-			row_set("views", "crm=? and id=? and \"" + column + "\"=?", [crm_id, view, old_id], {column: new_id})
-	mochi.db.execute("update activity set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
-	row_set("classes", "crm=? and id=? and title=?", [crm_id, class_id, old_id], {"title": new_id})
+			handle.execute("update view_fields set field=? where crm=? and view=? and field=?", new_id, crm_id, view, old_id)
+		for column in VIEW_FIELD_COLUMNS:
+			handle.execute("update views set \"" + column + "\"=? where crm=? and id=? and \"" + column + "\"=?", new_id, crm_id, view, old_id)
+	handle.execute("update classes set title=? where crm=? and id=? and title=?", new_id, crm_id, class_id, old_id)
+	handle.execute("delete from fields where crm=? and class=? and id=?", crm_id, class_id, old_id)
 
-def views_for_class(crm_id, class_id):
-	"""Ids of the views that show class_id: those naming it in view_classes, plus
-	those naming no class at all, which show every class."""
-	rows = mochi.db.rows("select id from views where crm=? and (id in (select view from view_classes where crm=? and class=?) or id not in (select view from view_classes where crm=?))", crm_id, crm_id, class_id, crm_id) or []
+# views_for_class(crm_id, class_id, handle) -> the ids of the views that show a
+# class: those naming it in view_classes, and those naming no class, which show
+# every class.
+def views_for_class(crm_id, class_id, handle):
+	rows = handle.rows("select id from views where crm=? and (id in (select view from view_classes where crm=? and class=?) or id not in (select view from view_classes where crm=?))", crm_id, crm_id, class_id, crm_id) or []
 	return [row["id"] for row in rows]
-def do_field_update(crm_id, crm, params):
-	class_id = params.get("class")
-	field_id = params.get("field")
-	if not class_id or not field_id:
-		return {"error": "errors.type_and_field_id_required", "code": 400}
-	field_row = mochi.db.row("select * from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if not field_row:
-		return {"error": "errors.field_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	if check_length(params.get("flags"), 200):
-		return {"error": "errors.value_too_long", "code": 400}
-	if check_length(params.get("id"), 100):
-		return {"error": "errors.value_too_long", "code": 400}
+
+# view_shares(crm_id, view_id, class_id, field_id, handle) -> whether a class the
+# view shows, other than class_id, has a field field_id: every class when the
+# view names none.
+def view_shares(crm_id, view_id, class_id, field_id, handle):
+	return handle.exists("select 1 from fields where crm=? and id=? and class!=? and (class in (select class from view_classes where crm=? and view=?) or not exists (select 1 from view_classes where crm=? and view=?))", crm_id, field_id, class_id, crm_id, view_id, crm_id, view_id)
+# field_updates(params) -> (updates, refusal): the columns a field/update writes,
+# each attribute it names judged as its column's value, with the refusal for
+# the first that is not one, so nothing is written for a request any part of
+# which is refused. The params come from the owner's own client and, forwarded,
+# from a subscriber's, so each is checked for its type before it is used: a
+# method called on the wrong type ends the handler. A text attribute is at most
+# 1000 characters; rows is a whole number, with "" restoring the single line.
+def field_updates(params):
+	updates = {}
 	name = params.get("name")
-	flags = params.get("flags")
-	multi = params.get("multi")
-	card = params.get("card")
-	position = params.get("position")
-	rows_val = params.get("rows")
-	if rows_val != None and not mochi.text.valid(str(rows_val), "numeric"):
-		return {"error": "errors.invalid_value", "code": 400}
-	rows_number = int(rows_val) if rows_val != None else None
 	if name != None:
 		if type(name) != "string" or not name.strip():
-			return {"error": "errors.name_is_required", "code": 400}
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"name": name.strip()})
+			return None, {"error": "errors.name_is_required", "code": 400}
+		if len(name) > 100:
+			return None, {"error": "errors.name_too_long", "code": 400}
+		updates["name"] = name.strip()
+	flags = params.get("flags")
 	if flags != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"flags": flags})
-	if multi != None:
-		multi_val = 1 if multi == "1" or multi == "true" else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"multi": multi_val})
-	if card != None:
-		card_val = 1 if card == "1" or card == "true" else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"card": card_val})
-	if position != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"position": position})
-	if rows_number != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rows": rows_number})
-	# Rename field ID if requested
-	new_id = params.get("id")
-	if new_id != None:
-		new_id = new_id.strip().lower()
-		if new_id and new_id != field_id:
-			for ch in new_id.elems():
-				if ch != "_" and not ch.isalnum():
-					return {"error": "errors.invalid_field_id", "code": 400}
-			if mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
-				return {"error": "errors.a_field_with_this_id_already_exists", "code": 400}
-			rename_field_id(crm_id, class_id, field_id, new_id)
-	update_data = {"crm": crm_id, "class": class_id, "id": new_id if (new_id != None and new_id and new_id != field_id) else field_id}
-	if new_id != None and new_id and new_id != field_id:
-		update_data["previous"] = field_id
-	if name != None:
-		update_data["name"] = name.strip()
-	if flags != None:
-		update_data["flags"] = flags
-	if multi != None:
-		update_data["multi"] = 1 if multi == "1" or multi == "true" else 0
-	if card != None:
-		update_data["card"] = 1 if card == "1" or card == "true" else 0
-	if position != None:
-		update_data["position"] = position
-	if rows_number != None:
-		update_data["rows"] = rows_number
-	# The validation attributes, matching the owner HTTP path field for field.
-	# minlength/maxlength go through safe_int there, so they do here too. They
-	# are written under the id the field has now, after any rename above.
-	for key in ["min", "max", "pattern", "prefix", "suffix", "format"]:
+		if type(flags) != "string":
+			return None, {"error": "errors.invalid_value", "code": 400}
+		if len(flags) > 200:
+			return None, {"error": "errors.value_too_long", "code": 400}
+		updates["flags"] = flags
+	for key in ["multi", "card"]:
 		value = params.get(key)
 		if value != None:
-			row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, update_data["id"]], {key: value})
-			update_data[key] = value
+			updates[key] = 1 if value in ("1", "true") else 0
+	for key in ["min", "max", "pattern", "prefix", "suffix", "format", "position"]:
+		value = params.get(key)
+		if value != None:
+			if type(value) != "string":
+				return None, {"error": "errors.invalid_value", "code": 400}
+			if len(value) > 1000:
+				return None, {"error": "errors.value_too_long", "code": 400}
+			updates[key] = value
 	for key in ["minlength", "maxlength"]:
 		value = params.get(key)
 		if value != None:
-			number = safe_int(value)
-			row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, update_data["id"]], {key: number})
-			update_data[key] = number
-	broadcast_event(crm_id, "field/update", update_data)
+			updates[key] = safe_int(value)
+	rows = params.get("rows")
+	if rows != None:
+		if rows == "":
+			updates["rows"] = 1
+		elif type(rows) == "string" and len(rows) <= 9 and mochi.text.valid(rows, "integer") and int(rows) >= 0:
+			updates["rows"] = int(rows)
+		elif type(rows) == "int" and rows >= 0 and rows < 1000000000:
+			updates["rows"] = rows
+		else:
+			return None, {"error": "errors.invalid_value", "code": 400}
+	return updates, None
+
+# field_identifier(field_id, value) -> (new_id, refusal): the id a field/update
+# renames field_id to, None when it names none or the one it has.
+def field_identifier(field_id, value):
+	if value == None:
+		return None, None
+	if type(value) != "string":
+		return None, {"error": "errors.invalid_field_id", "code": 400}
+	if len(value) > 100:
+		return None, {"error": "errors.value_too_long", "code": 400}
+	new_id = value.strip().lower()
+	if not new_id:
+		return None, {"error": "errors.field_id_cannot_be_empty", "code": 400}
+	if new_id == field_id:
+		return None, None
+	for ch in new_id.elems():
+		if ch != "_" and not ch.isalnum():
+			return None, {"error": "errors.invalid_field_id", "code": 400}
+	return new_id, None
+
+# do_field_update changes a field's attributes and its id, for the owner's own
+# action and a subscriber's forwarded one. Every input is judged before the
+# first write, and the writes, the rename among them, go in one transaction
+# whose commit sends the event, so a refused request leaves nothing changed
+# that subscribers are not told of.
+def do_field_update(crm_id, crm, params):
+	class_id = params.get("class")
+	field_id = params.get("field")
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
+		return {"error": "errors.type_and_field_id_required", "code": 400}
+	updates, refusal = field_updates(params)
+	if refusal:
+		return refusal
+	new_id, refusal = field_identifier(field_id, params.get("id"))
+	if refusal:
+		return refusal
+	handle = mochi.db.transaction()
+	if not handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id):
+		handle.rollback()
+		return {"error": "errors.field_not_found", "code": 404}
+	if new_id and handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
+		handle.rollback()
+		return {"error": "errors.a_field_with_this_id_already_exists", "code": 400}
+	if updates:
+		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], updates, handle)
+	data = {"crm": crm_id, "class": class_id, "id": field_id}
+	if new_id:
+		field_rename(crm_id, class_id, field_id, new_id, handle)
+		data["id"] = new_id
+		data["previous"] = field_id
+	data.update(updates)
+	events_commit(crm_id, [{"event": "field/update", "data": data}], handle)
 	return {"success": True}
 
+# do_field_delete deletes a field with every reference to it (field_remove), for
+# the owner's own action and a subscriber's forwarded one.
 def do_field_delete(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
-	if not class_id or not field_id:
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
 		return {"error": "errors.type_and_field_id_required", "code": 400}
-	field_remove(crm_id, class_id, field_id)
-	broadcast_event(crm_id, "field/delete", {"crm": crm_id, "class": class_id, "id": field_id})
+	handle = mochi.db.transaction()
+	field_remove(crm_id, class_id, field_id, handle)
+	events_commit(crm_id, [{"event": "field/delete", "data": {"crm": crm_id, "class": class_id, "id": field_id}}], handle)
 	return {"success": True}
 
 def do_field_reorder(crm_id, crm, params):
@@ -11012,35 +10801,42 @@ def do_option_update(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
 	option_id = params.get("option")
-	if not class_id or not field_id or not option_id:
+	if not text(class_id) or not text(field_id) or not text(option_id):
 		return {"error": "errors.option_id_required", "code": 400}
 	option_row = mochi.db.row("select * from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
 	if not option_row:
 		return {"error": "errors.option_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	if check_length(params.get("colour"), 20):
-		return {"error": "errors.colour_too_long", "code": 400}
-	if check_length(params.get("icon"), 100):
-		return {"error": "errors.icon_too_long", "code": 400}
-	name = params.get("name")
-	colour = params.get("colour")
-	icon = params.get("icon")
-	if name != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"name": name.strip()})
-	if colour != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"colour": colour})
-	if icon != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"icon": icon})
+	updates, refusal = option_updates(params)
+	if refusal:
+		return refusal
+	if updates:
+		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], updates)
 	update_data = {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id}
-	if name != None:
-		update_data["name"] = name.strip()
-	if colour != None:
-		update_data["colour"] = colour
-	if icon != None:
-		update_data["icon"] = icon
+	update_data.update(updates)
 	broadcast_event(crm_id, "option/update", update_data)
 	return {"success": True}
+
+# option_updates(params) -> (updates, refusal): the columns an option/update
+# writes, every attribute it names judged before any is written: a name that is
+# not empty, and a colour and an icon within their lengths, each text.
+def option_updates(params):
+	updates = {}
+	name = params.get("name")
+	if name != None:
+		if type(name) != "string" or not name.strip():
+			return None, {"error": "errors.name_is_required", "code": 400}
+		if len(name) > 100:
+			return None, {"error": "errors.name_too_long", "code": 400}
+		updates["name"] = name.strip()
+	for key, limit, error in [("colour", 20, "errors.colour_too_long"), ("icon", 100, "errors.icon_too_long")]:
+		value = params.get(key)
+		if value != None:
+			if type(value) != "string":
+				return None, {"error": "errors.invalid_value", "code": 400}
+			if len(value) > limit:
+				return None, {"error": error, "code": 400}
+			updates[key] = value
+	return updates, None
 
 def do_option_delete(crm_id, crm, params):
 	class_id = params.get("class")
@@ -11092,105 +10888,107 @@ def do_hierarchy_set(crm_id, crm, params):
 	return {"success": True}
 
 # View helpers
+
+# view_refusal(crm_id, params) -> the refusal for the first view attribute a
+# view/create or view/update names that is not one, else None. Each is text, so
+# no method meets the wrong type; the view's type and direction are ones a view
+# has, and each class it lists is one the CRM has.
+def view_refusal(crm_id, params):
+	for key in ["name", "viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "border", "classes"]:
+		value = params.get(key)
+		if value != None and type(value) != "string":
+			return {"error": "errors.invalid_value", "code": 400}
+	if check_length(params.get("name"), 100):
+		return {"error": "errors.name_too_long", "code": 400}
+	for key in ["filter", "columns", "rows", "fields", "sort", "border", "classes"]:
+		if check_length(params.get(key), 10000):
+			return {"error": "errors.value_too_long", "code": 400}
+	viewtype = params.get("viewtype")
+	if viewtype and viewtype not in VIEW_TYPES:
+		return {"error": "errors.invalid_view_type", "code": 400}
+	direction = params.get("direction")
+	if direction and direction not in VIEW_DIRECTIONS:
+		return {"error": "errors.invalid_direction", "code": 400}
+	if view_classes_invalid(crm_id, params.get("classes")):
+		return {"error": "errors.class_not_found", "code": 400}
+	return None
+
 def do_view_create(crm_id, crm, params):
+	refusal = view_refusal(crm_id, params)
+	if refusal:
+		return refusal
 	name = params.get("name")
 	if not name or not name.strip():
 		return {"error": "errors.name_is_required", "code": 400}
-	if check_length(name, 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(params.get(vf), 10000):
-			return {"error": "errors.value_too_long", "code": 400}
-	viewtype = params.get("viewtype", "board")
-	if viewtype not in VIEW_TYPES:
-		return {"error": "errors.invalid_view_type", "code": 400}
+	viewtype = params.get("viewtype") or "board"
 	view_id = structural_id(name)
 	if not view_id:
 		return {"error": "errors.invalid_name", "code": 400}
 	existing = mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id)
 	if existing:
 		return {"error": "errors.view_name_taken", "code": 400}
-	filter_str = params.get("filter", "")
-	columns = params.get("columns", "")
+	filter_str = params.get("filter") or ""
+	columns = params.get("columns") or ""
 	if viewtype == "board" and not columns:
 		return {"error": "errors.columns_field_is_required_for_board_views", "code": 400}
-	rows = params.get("rows", "")
-	view_classes = params.get("classes", "")
-	if view_classes_invalid(crm_id, view_classes):
-		return {"error": "errors.class_not_found", "code": 400}
+	rows = params.get("rows") or ""
+	view_classes = params.get("classes") or ""
 	fields = params.get("fields") or view_fields_default(crm_id, view_classes)
-	sort = params.get("sort", "")
-	direction = params.get("direction", "asc")
-	border = params.get("border", "")
+	sort = params.get("sort") or ""
+	direction = params.get("direction") or "asc"
+	border = params.get("border") or ""
 	next_rank = mochi.db.row("select coalesce(max(rank), -1) + 1 as r from views where crm=?", crm_id)
 	rank = next_rank["r"] if next_rank else 0
-	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border})
-	for i, field in enumerate(fields.split(",")):
-		if field.strip():
-			row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if view_classes:
-		for cls_id in [c.strip() for c in view_classes.split(",") if c.strip()]:
-			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
+	handle = mochi.db.transaction()
+	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border}, handle)
+	view_lists(crm_id, view_id, fields, view_classes, handle)
+	handle.commit()
 	payload = view_payload(crm_id, view_id)
 	if payload:
 		broadcast_event(crm_id, "view/create", payload)
 	return {"id": view_id, "name": name.strip(), "viewtype": viewtype}
 
-def do_view_update(crm_id, crm, params):
-	view_id = params.get("view")
-	if not view_id:
-		return {"error": "errors.view_id_required", "code": 400}
-	view = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if not view:
-		return {"error": "errors.view_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(params.get(vf), 10000):
-			return {"error": "errors.value_too_long", "code": 400}
-	if view_classes_invalid(crm_id, params.get("classes")):
-		return {"error": "errors.class_not_found", "code": 400}
-	name = params.get("name")
-	viewtype = params.get("viewtype")
-	filter_str = params.get("filter")
-	columns = params.get("columns")
-	rows = params.get("rows")
-	fields = params.get("fields")
-	sort = params.get("sort")
-	direction = params.get("direction")
-	if name != None and name.strip() != "":
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"name": name.strip()})
-	if viewtype != None and viewtype != "":
-		if viewtype not in VIEW_TYPES:
-			return {"error": "errors.invalid_view_type", "code": 400}
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"viewtype": viewtype})
-	if filter_str != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"filter": filter_str})
-	if columns != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"columns": columns})
-	if rows != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rows": rows})
+# view_lists(crm_id, view_id, fields, classes, handle) writes a view's field and
+# class lists, each comma-separated, None leaving that list as it is.
+def view_lists(crm_id, view_id, fields, classes, handle):
 	if fields != None:
-		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
+		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id], handle)
 		for i, field in enumerate(fields.split(",")):
 			if field.strip():
-				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if sort != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"sort": sort})
-	if direction != None and direction != "":
-		if direction not in VIEW_DIRECTIONS:
-			return {"error": "errors.invalid_direction", "code": 400}
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"direction": direction})
-	border = params.get("border")
-	if border != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"border": border})
-	view_classes_input = params.get("classes")
-	if view_classes_input != None:
-		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-		if view_classes_input:
-			cls_ids = [c.strip() for c in view_classes_input.split(",") if c.strip()]
-			for cls_id in cls_ids:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
+				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i}, handle)
+	if classes != None:
+		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id], handle)
+		for class_id in [c.strip() for c in classes.split(",") if c.strip()]:
+			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id}, handle)
+
+# do_view_update changes a view, for the owner's own action and a subscriber's
+# forwarded one. Every input is judged before the first write (view_refusal),
+# and the writes go in one transaction, so a refused request changes nothing.
+# An empty name, type or direction leaves the one the view has.
+def do_view_update(crm_id, crm, params):
+	view_id = params.get("view")
+	if type(view_id) != "string" or not view_id:
+		return {"error": "errors.view_id_required", "code": 400}
+	if not mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id):
+		return {"error": "errors.view_not_found", "code": 404}
+	refusal = view_refusal(crm_id, params)
+	if refusal:
+		return refusal
+	updates = {}
+	name = params.get("name")
+	if name != None and name.strip() != "":
+		updates["name"] = name.strip()
+	for key in ["viewtype", "direction"]:
+		if params.get(key):
+			updates[key] = params[key]
+	for key in ["filter", "columns", "rows", "sort", "border"]:
+		if params.get(key) != None:
+			updates[key] = params[key]
+	handle = mochi.db.transaction()
+	if updates:
+		row_set("views", "crm=? and id=?", [crm_id, view_id], updates, handle)
+	view_lists(crm_id, view_id, params.get("fields"), params.get("classes"), handle)
+	handle.commit()
 	payload = view_payload(crm_id, view_id)
 	if payload:
 		broadcast_event(crm_id, "view/update", payload)
@@ -11198,16 +10996,24 @@ def do_view_update(crm_id, crm, params):
 
 def do_view_delete(crm_id, crm, params):
 	view_id = params.get("view")
-	if not view_id:
+	if type(view_id) != "string" or not view_id:
 		return {"error": "errors.view_id_required", "code": 400}
 	count = mochi.db.row("select count(*) as cnt from views where crm=?", crm_id)
 	if count and count["cnt"] <= 1:
 		return {"error": "errors.cannot_delete_the_last_view", "code": 400}
-	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-	row_remove("views", "crm=? and id=?", [crm_id, view_id])
+	view_remove(crm_id, view_id)
 	broadcast_event(crm_id, "view/delete", {"crm": crm_id, "id": view_id})
 	return {"success": True}
+
+# view_remove(crm_id, view_id) deletes a view: its field and class rows first,
+# since both reference the view (their foreign keys), then the view. The
+# owner's delete and a replica's view/delete both go through here.
+def view_remove(crm_id, view_id):
+	handle = mochi.db.transaction()
+	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id], handle)
+	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id], handle)
+	row_remove("views", "crm=? and id=?", [crm_id, view_id], handle)
+	handle.commit()
 
 def do_view_reorder(crm_id, crm, params):
 	order_str = params.get("order", "")

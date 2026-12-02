@@ -34,6 +34,7 @@ import {
   Tooltip,
   TooltipTrigger,
   TooltipContent,
+  EntityDeleteConfirm,
 } from '@mochi/web'
 import {
   Check,
@@ -109,6 +110,11 @@ export function ClassSheet({
   const [pendingParents, setPendingParents] = useState<string[]>([])
   const [pendingFields, setPendingFields] = useState<PendingField[]>([])
   const [addFieldOpen, setAddFieldOpen] = useState(false)
+  // A class goes with every field, option and rule designed for it, on the
+  // owner and every subscriber, so the menu item asks first. Its label is the
+  // question's title.
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteLabel = t`Delete class`
 
   // Reset state on open
   useEffect(() => {
@@ -275,9 +281,9 @@ export function ClassSheet({
                 align='end'
                 onCloseAutoFocus={(e) => e.preventDefault()}
               >
-                <DropdownMenuItem onSelect={onDelete}>
+                <DropdownMenuItem onSelect={() => setConfirmDelete(true)}>
                   <Minus className='size-4' />
-                  <Trans>Delete class</Trans>
+                  {deleteLabel}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -496,6 +502,19 @@ export function ClassSheet({
           </Button>
         )}
       </SidePanelFooter>
+
+      {mode === 'edit' && onDelete && (
+        <EntityDeleteConfirm
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title={deleteLabel}
+          name={cls?.name ?? ''}
+          onConfirm={() => {
+            setConfirmDelete(false)
+            onDelete()
+          }}
+        />
+      )}
 
       {mode === 'create' && (
         <AddFieldDialog

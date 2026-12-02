@@ -152,10 +152,12 @@ export function CrmPageContent({
       labels={{
         pageActions: t`Open page actions`,
         createShort: t`New`,
-        // `className.toLowerCase()` rather than a variable, so the extracted
-        // message keeps the positional placeholder this app already ships.
+        // The name as the design gives it: each translation sets the casing
+        // of its own sentence. `String(className)` rather than a variable, so
+        // the extracted message keeps the positional placeholder this app
+        // already ships.
         createAction: (className) =>
-          className ? t`New ${className.toLowerCase()}` : t`New`,
+          className ? t`New ${String(className)}` : t`New`,
         noClasses: t`Please add one or more classes to the CRM design.`,
         viewOptions: t`View options`,
         addColumn: t`Add column`,
