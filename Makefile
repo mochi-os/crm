@@ -21,12 +21,13 @@ all: vendor web/dist/index.html
 
 # The shared Starlark library reaches the app as a symlink into lib/starlark.
 # The link is committed, so a fresh checkout has it; this recreates it if it
-# was removed. The release zip materialises it through zip -r.
+# was removed or leads elsewhere, and leaves a right one alone, so a build
+# writes nothing in lib/, which the build sandbox keeps read-only to it. The release zip materialises it through zip -r.
 vendor:
 	mkdir -p lib
-	ln -sfn ../../../lib/starlark/attachments.star lib/attachments.star
-	ln -sfn ../../../lib/starlark/assets.star lib/assets.star
-	ln -sfn ../../../lib/starlark/recommendations.star lib/recommendations.star
+	test "$$(readlink lib/attachments.star)" = ../../../lib/starlark/attachments.star || ln -sfn ../../../lib/starlark/attachments.star lib/attachments.star
+	test "$$(readlink lib/assets.star)" = ../../../lib/starlark/assets.star || ln -sfn ../../../lib/starlark/assets.star lib/assets.star
+	test "$$(readlink lib/recommendations.star)" = ../../../lib/starlark/recommendations.star || ln -sfn ../../../lib/starlark/recommendations.star lib/recommendations.star
 
 clean:
 	rm -rf web/dist
@@ -63,12 +64,16 @@ install:
 	bash -c 'cd web && $(SAFE_PNPM) install'
 
 # The dev server runs in the build sandbox, whose network is its own: the
-# sandbox forwards PORT to it from this machine's loopback alone, and vite is
-# held to that port rather than moving to the next free one, which nothing
-# would forward.
+# sandbox forwards PORT from this machine's 127.0.0.2 alone to the sandbox's
+# own loopback, 127.0.0.1, where vite listens, held to that port rather than
+# moving to the next free one, which nothing would forward. A browser treats
+# 127.0.0.2 as a site apart from localhost, so the dev server never receives
+# the cookies the dev instances set there, and its pages cannot act on them as
+# the user.
 PORT ?= 5173
 dev:
-	bash -c 'cd web && BWRAP_PORTS=$(PORT) $(SAFE_PNPM) run dev --port $(PORT) --strictPort'
+	@echo "The dev server: http://127.0.0.2:$(PORT)/"
+	bash -c 'cd web && BWRAP_PORTS=$(PORT) $(SAFE_PNPM) run dev --host 127.0.0.1 --port $(PORT) --strictPort'
 
 i18n-extract:
 	bash -c 'cd web && $(SAFE_PNPM) i18n:extract --clean'
