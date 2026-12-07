@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "prettier": "@mochi/web/configuration/prettier",
   "scripts": {
     "dev": "vite",
     "build": "if [ \"$BUILD_LOCALES\" = en ]; then vite build; else tsc -b && vite build; fi",

@@ -347,6 +347,7 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
       sort,
       direction,
       classes,
+      show,
     }: {
       name: string
       viewtype: string
@@ -357,6 +358,7 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
       sort?: string
       direction?: 'asc' | 'desc'
       classes?: string
+      show?: string
     }) =>
       crmsApi.createView(crmId, {
         name,
@@ -368,6 +370,7 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
         sort,
         direction,
         classes,
+        show,
       }),
     onSuccess: invalidateCrm,
     onError: (error) => {
@@ -400,6 +403,7 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
         if (updates.sort !== undefined) payload.sort = updates.sort
         if (updates.direction !== undefined)
           payload.direction = updates.direction
+        if (updates.show !== undefined) payload.show = updates.show
       }
       if (types !== undefined)
         payload.classes =
@@ -688,7 +692,8 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
           sort,
           direction,
           selectedClasses,
-          border
+          border,
+          show
         ) => {
           await createViewMutation.mutateAsync({
             name,
@@ -703,6 +708,7 @@ export function DesignEditor({ crmId, crm }: DesignEditorProps) {
               selectedClasses.length === crm.classes.length
                 ? ''
                 : selectedClasses.join(','),
+            show: show.join(',') || undefined,
           })
         }}
       />

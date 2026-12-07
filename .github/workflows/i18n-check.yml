@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'labels/**'
+      - 'templates/*/labels/**'
       - '.github/workflows/i18n-check.yml'
       - '.github/scripts/check-labels.py'
   push:
     branches: [main, master]
     paths:
       - 'labels/**'
+      - 'templates/*/labels/**'
       - '.github/workflows/i18n-check.yml'
       - '.github/scripts/check-labels.py'
   workflow_dispatch:

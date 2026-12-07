@@ -4,7 +4,8 @@
 # This file is part of Mochi, licensed under the GNU AGPL v3 with the
 # Mochi Application Interface Exception - see license.txt and license-exception.md.
 
-"""CI guard: every key in labels/en.conf must be present and non-empty in every sibling <lang>.conf.
+"""CI guard: every key in labels/en.conf must be present and non-empty in every sibling <lang>.conf,
+and likewise in each template's templates/<name>/labels.
 A value identical to English passes only when every word (placeholders stripped) is a keep-word.
 KEEP_WORDS mirrors claude/scripts/i18n_glossary.py in the monorepo - keep the two in sync."""
 import re
@@ -13,45 +14,45 @@ from pathlib import Path
 
 LABELS = Path(__file__).resolve().parents[2] / "labels"
 
+# Every catalogue directory the guard checks: the app's own, and each
+# template's, whose labels name the classes, fields and views a project made
+# from it holds for good.
+DIRECTORIES = [LABELS] + sorted(LABELS.parent.glob("templates/*/labels"))
+
 OVERLAY = {"en", "en-us", "en-ca", "fr-ca", "es-ar", "zh-hk", "yue", "de-ch"}
 
+# Generated from claude/scripts/i18n_glossary.py by sync-mirrors.py; edit it there.
 KEEP_WORDS = {
-    "air", "api", "apps", "chat", "chess", "comptroller", "crm", "data",
-    "disputes", "email", "feeds", "forums", "git", "github", "go",
-    "google", "help", "home", "id", "invitations", "jwt", "libp2p",
-    "market", "matcha", "mentions", "menu", "messages", "mochi",
-    "moderation", "normal", "notifications", "ntfy", "oauth", "offline",
-    "oidc", "paypal", "pgn", "pkce", "pushbullet", "qr", "replica",
-    "rose", "rss", "saml", "server", "sgf", "sha", "steel", "stripe",
-    "teal", "terracotta", "url", "version", "violet", "wiki", "wikis",
-    "caldav", "carddav", "webdav", "vcard", "icalendar", "ics", "thunderbird",
-    "contacts",
-    "personal",
-    "apple", "microsoft", "facebook", "x", "android", "mac",
-    "fediverse", "activitypub", "webfinger", "nodeinfo", "mastodon", "lemmy", "mbin", "piefed", "bluesky", "matrix", "element", "xmpp", "jabber", "did", "omemo", "olm", "megolm",
-
+    "activitypub", "air", "android", "api", "apple", "apps", "backlog", "bluesky", "bug", "caldav",
+    "carddav", "chat", "chess", "comptroller", "contacts", "crm", "data", "did", "disputes",
+    "element", "email", "epic", "facebook", "feature", "fediverse", "feeds", "forums", "git",
+    "github", "go", "google", "help", "home", "icalendar", "ics", "id", "invitations", "jabber",
+    "jwt", "kanban", "lead", "lemmy", "mac", "market", "mastodon", "matcha", "matrix", "mbin",
+    "megolm", "mentions", "menu", "messages", "microsoft", "mochi", "moderation", "nodeinfo",
+    "normal", "notifications", "ntfy", "oauth", "offline", "oidc", "olm", "omemo", "paypal",
+    "personal", "pgn", "piefed", "pipeline", "pkce", "points", "pushbullet", "qr", "replica",
+    "roadmap", "rose", "rss", "saml", "server", "sgf", "sha", "sprint", "steel", "story", "stripe",
+    "teal", "terracotta", "thunderbird", "ticket", "tickets", "url", "vcard", "version", "violet",
+    "webdav", "webfinger", "wiki", "wikis", "x", "xmpp",
 }
 
 # Exact-string allowlist, checked before word matching. A digit-bearing
 # token only matches here: _WORD finds alphabetic runs, so "libp2p" splits
 # into "libp" and "p" and is in no word list. Mirrors KEEP_ENGLISH in the
 # monorepo's claude/scripts/i18n_glossary.py — keep the two in sync.
+# Generated from claude/scripts/i18n_glossary.py by sync-mirrors.py; edit it there.
 KEEP_ENGLISH = frozenset({
-    "API", "Air", "Apps", "CRM", "Chat", "Chess", "Comptroller",
-    "Data", "Disputes", "Email", "Feeds", "Forums", "Git", "GitHub", "Go",
-    "Google", "Help", "Home", "ID", "Invitations", "JWT", "Market",
-    "Matcha", "Mentions", "Menu", "Messages", "Mochi", "Moderation",
-    "Normal", "Notifications", "OAuth", "OIDC", "Offline", "P2P", "PGN",
-    "PKCE", "PayPal", "Pushbullet", "QR", "RSS", "Replica", "Rose",
-    "SAML", "SGF", "SHA", "Server", "Steel", "Stripe", "Teal",
-    "Terracotta", "URL", "Version", "Violet", "Wiki", "Wikis", "libp2p",
-    "ntfy",
-    "CalDAV", "CardDAV", "WebDAV", "vCard", "iCalendar", "ICS", "DAVx5", "Thunderbird",
-    "Contacts",
-    "Personal",
-    "Apple", "Microsoft", "Facebook", "X", "Android", "Mac",
-    "Fediverse", "ActivityPub", "WebFinger", "NodeInfo", "Mastodon", "Lemmy", "Mbin", "PieFed", "Bluesky", "Matrix", "Element", "XMPP", "Jabber", "DID", "OMEMO", "Olm", "Megolm",
-
+    "API", "ActivityPub", "Air", "Android", "Apple", "Apps", "Backlog", "Bluesky", "Bug", "CRM",
+    "CalDAV", "CardDAV", "Chat", "Chess", "Comptroller", "Contacts", "DAVx5", "DID", "Data",
+    "Disputes", "Element", "Email", "Epic", "Facebook", "Feature", "Fediverse", "Feeds", "Forums",
+    "Git", "GitHub", "Go", "Google", "Help", "Home", "ICS", "ID", "Invitations", "JWT", "Jabber",
+    "Kanban", "Lead", "Lemmy", "Mac", "Market", "Mastodon", "Matcha", "Matrix", "Mbin", "Megolm",
+    "Mentions", "Menu", "Messages", "Microsoft", "Mochi", "Moderation", "NodeInfo", "Normal",
+    "Notifications", "OAuth", "OIDC", "OMEMO", "Offline", "Olm", "P2P", "PGN", "PKCE", "PayPal",
+    "Personal", "PieFed", "Pipeline", "Points", "Pushbullet", "QR", "RSS", "Replica", "Roadmap",
+    "Rose", "SAML", "SGF", "SHA", "Server", "Sprint", "Steel", "Story", "Stripe", "Teal",
+    "Terracotta", "Thunderbird", "Ticket", "Tickets", "URL", "Version", "Violet", "WebDAV",
+    "WebFinger", "Wiki", "Wikis", "X", "XMPP", "iCalendar", "libp2p", "ntfy", "vCard",
 })
 
 def _strip_placeholders(value):
@@ -88,76 +89,42 @@ def translatable(value):
 # source) pair each, never to a word: "Interval" is Danish and Czech, but
 # Polish wants "Interwał", Turkish "Aralık" and Finnish "Aikaväli". Mirrors
 # KEEP_LOCALE in claude/scripts/i18n_glossary.py — keep the two in sync.
+# Generated from claude/scripts/i18n_glossary.py by sync-mirrors.py; edit it there.
 KEEP_LOCALE = frozenset({
-    ("ca", "Interval"), ("cs", "Interval"), ("da", "Interval"),
-    ("id", "Interval"), ("jv", "Interval"), ("nl", "Interval"),
-    ("nl-be", "Interval"), ("ro", "Interval"), ("sk", "Interval"),
-    ("sl", "Interval"), ("su", "Interval"),
-    ("da", "Region"), ("de", "Region"), ("nb", "Region"),
-    ("nn", "Region"), ("sv", "Region"),
-    # Polish "region" and the Welsh loanword "tag" are the languages' own words.
-    ("pl", "Region"), ("cy", "Tag"),
-    ("da", "Type"), ("fr", "Type"), ("nb", "Type"), ("nn", "Type"),
-    ("fr", "Description"), ("fr", "Notes"), ("sv", "Information"),
-    # "Error" is the Catalan and Spanish word, and the loanword Filipino UI
-    # uses; Javanese has "Kesalahan".
-    ("ca", "Error"), ("es", "Error"), ("es-419", "Error"), ("tl", "Error"),
-    # The account-provider field labels. Every cell here came from
-    # clients/android's own settings catalogue, where the same English source is
-    # already translated - so these are the translators' own decisions that the
-    # word is identical, not an unfilled cell. "Model" is the same word across
-    # the Germanic, Slavic, Romance and Malay families listed; "Name" is
-    # identical in German.
-    ('af', 'Model'),
-    ('az', 'Model'),
-    ('bs', 'Model'),
-    ('ca', 'Model'),
-    ('cs', 'Model'),
-    ('cy', 'Model'),
-    ('da', 'Model'),
-    ('ha', 'Model'),
-    ('hr', 'Model'),
-    ('id', 'Model'),
-    ('jv', 'Model'),
-    ('ku', 'Model'),
-    ('ms', 'Model'),
-    ('nl', 'Model'),
-    ('nl-be', 'Model'),
-    ('pl', 'Model'),
-    ('ro', 'Model'),
-    ('si', 'Model'),
-    ('sk', 'Model'),
-    ('sl', 'Model'),
-    ('tk', 'Model'),
-    ('tl', 'Model'),
-    ('tr', 'Model'),
-    ('uz', 'Model'),
-    ('lo', 'API key'),
-    ('my', 'API key'),
-    ('tl', 'API key'),
-    ('de', 'Name'),
-    # "default" as an account form's model placeholder. Indonesian, Maltese,
-    # Quechua and Tagalog all keep the loanword: their own web and Android
-    # catalogues already render it "default" in place ("Kont default", "Default
-    # na account", "Akun default"). Javanese does translate it, as "standar".
-    ('id', 'default'), ('mt', 'default'), ('qu', 'default'), ('tl', 'default'),
-    # Yoruba keeps "feed" as a loanword throughout its catalogues, so the bare
-    # label is the same word; "Ìjì" (storm) was the mistranslation it replaced.
-    ('yo', 'Feed'),
-    # Every catalogue of these locales writes "feed" as a loanword (Feedovi,
-    # Feednaka, Alle Feeds), so the bare label is the same word.
-    ('ay', 'Feed'), ('bs', 'Feed'), ('da', 'Feed'), ('de', 'Feed'), ('es', 'Feed'),
-    ('hr', 'Feed'), ('it', 'Feed'), ('jv', 'Feed'), ('ku', 'Feed'), ('mt', 'Feed'),
-    ('nl', 'Feed'), ('om', 'Feed'), ('pt', 'Feed'), ('qu', 'Feed'), ('sq', 'Feed'),
-    ('su', 'Feed'), ('tl', 'Feed'),
-    # The locale's own word, spelt as the English, in every catalogue of it.
-    ('ro', 'Calendar'), ('ca', 'Notes'), ('nl', 'Type'), ('nl-be', 'Type'),
-    # Loanwords Javanese and Filipino interfaces use; the "Dhaptar" and
-    # "Listahan" they replaced mean a list.
-    ('jv', 'Listing'), ('tl', 'Listing'), ('tl', 'Verification code'),
-    ("it", "Password"), ("mt", "Password"), ("tl", "Password"), ("tl", "Username"),
-    ("de", "Handle"), ("it", "Handle"), ("nl", "Handle"), ("de", "Domain"), ("tl", "Domain"),
-
+    ("af", "Deal"), ("af", "Deals"), ("af", "Items"), ("af", "Medium"), ("af", "Model"),
+    ("af", "Status"), ("ay", "Feed"), ("az", "Model"), ("az", "Status"), ("bs", "Feed"),
+    ("bs", "Model"), ("bs", "Status"), ("ca", "Error"), ("ca", "Interval"), ("ca", "Model"),
+    ("ca", "No"), ("ca", "Notes"), ("cs", "Finance"), ("cs", "Interval"), ("cs", "Model"),
+    ("cy", "Model"), ("cy", "Tag"), ("da", "Feed"), ("da", "Interval"), ("da", "Model"),
+    ("da", "Region"), ("da", "Status"), ("da", "Support"), ("da", "Type"), ("de", "Board"),
+    ("de", "Domain"), ("de", "Feed"), ("de", "Handle"), ("de", "Name"), ("de", "Passkey"),
+    ("de", "Region"), ("de", "Status"), ("de", "Support"), ("es", "Error"), ("es", "Feed"),
+    ("es", "No"), ("es-419", "Error"), ("fr", "Contact"), ("fr", "Description"), ("fr", "Finance"),
+    ("fr", "Notes"), ("fr", "Question"), ("fr", "Services"), ("fr", "Type"), ("ha", "Model"),
+    ("hr", "Feed"), ("hr", "Model"), ("hr", "Status"), ("id", "Deal"), ("id", "Interval"),
+    ("id", "Model"), ("id", "Proposal"), ("id", "Status"), ("id", "default"), ("it", "Feed"),
+    ("it", "Handle"), ("it", "No"), ("it", "Passkey"), ("it", "Password"), ("jv", "Checklist"),
+    ("jv", "Deal"), ("jv", "Feed"), ("jv", "Interval"), ("jv", "Listing"), ("jv", "Model"),
+    ("jv", "Passkey"), ("jv", "Status"), ("ku", "Feed"), ("ku", "Model"), ("ku", "Passkey"),
+    ("lo", "API key"), ("ms", "Deal"), ("ms", "Model"), ("ms", "Status"), ("mt", "Deal"),
+    ("mt", "Deals"), ("mt", "Feed"), ("mt", "Password"), ("mt", "Status"), ("mt", "default"),
+    ("my", "API key"), ("nb", "Region"), ("nb", "Status"), ("nb", "Type"), ("nl", "Checklist"),
+    ("nl", "Contact"), ("nl", "Deal"), ("nl", "Deals"), ("nl", "Feed"), ("nl", "Handle"),
+    ("nl", "In review"), ("nl", "Interval"), ("nl", "Items"), ("nl", "Model"), ("nl", "Open"),
+    ("nl", "Retail"), ("nl", "Status"), ("nl", "Type"), ("nl-be", "Interval"), ("nl-be", "Model"),
+    ("nl-be", "Type"), ("nn", "Open"), ("nn", "Region"), ("nn", "Status"), ("nn", "Type"),
+    ("om", "Feed"), ("om", "Passkey"), ("pl", "Model"), ("pl", "Region"), ("pl", "Status"),
+    ("pt", "Feed"), ("qu", "Feed"), ("qu", "default"), ("ro", "Calendar"), ("ro", "Card"),
+    ("ro", "Contact"), ("ro", "Interval"), ("ro", "Model"), ("ro", "Retail"), ("si", "Model"),
+    ("sk", "Interval"), ("sk", "Model"), ("sl", "Finance"), ("sl", "Interval"), ("sl", "Model"),
+    ("sq", "Feed"), ("su", "Deal"), ("su", "Feed"), ("su", "Interval"), ("su", "Status"),
+    ("sv", "Information"), ("sv", "Region"), ("sv", "Status"), ("sv", "Support"), ("tk", "Model"),
+    ("tl", "API key"), ("tl", "Agile development"), ("tl", "Board"), ("tl", "Card"),
+    ("tl", "Checklist"), ("tl", "Contact"), ("tl", "Deal"), ("tl", "Domain"), ("tl", "Error"),
+    ("tl", "Feed"), ("tl", "Listing"), ("tl", "Model"), ("tl", "Passkey"), ("tl", "Password"),
+    ("tl", "Retail"), ("tl", "Sprint board"), ("tl", "Status"), ("tl", "Username"),
+    ("tl", "Verification code"), ("tl", "default"), ("tr", "Model"), ("uz", "Model"),
+    ("yo", "Domain"), ("yo", "Feed"),
 })
 
 
@@ -204,7 +171,7 @@ def expected():
     return {d.name for d in web.iterdir() if d.is_dir() and d.name not in OVERLAY} or None
 
 
-def missing_catalogues():
+def missing_catalogues(labels=LABELS):
     """Locales that ought to exist here and do not.
 
     The key check below only inspects the .conf files it FINDS, so a repo that
@@ -213,7 +180,7 @@ def missing_catalogues():
     locale", which is not silence but a false statement. Air shipped with 2 of
     99 that way and neither gate objected.
     """
-    have = {c.stem for c in LABELS.glob("*.conf")}
+    have = {c.stem for c in labels.glob("*.conf")}
     want = expected()
     if want is None:
         return [f"only {len(have)} catalogues, below the {FLOOR} floor"] if len(have) < FLOOR else []
@@ -221,16 +188,30 @@ def missing_catalogues():
 
 
 def main():
-    if not (LABELS / "en.conf").exists():
-        print("No labels/en.conf; nothing to check.")
+    status = 0
+    for labels in DIRECTORIES:
+        if check(labels, labels == LABELS) != 0:
+            status = 1
+    return status
+
+
+def check(labels, strict):
+    """One catalogue directory: every catalogue present, every key in each.
+    Strict, a value the same as the English counts as missing unless it is
+    made of keep-words. A template's names are held to presence alone: they
+    are the vocabulary of the method a template follows (Kanban, Sprint,
+    Epic, Status), which many languages write as English does."""
+    where = labels.relative_to(LABELS.parent)
+    if not (labels / "en.conf").exists():
+        print(f"No {where}/en.conf; nothing to check.")
         return 0
-    en = parse(LABELS / "en.conf")
+    en = parse(labels / "en.conf")
     # Presence BEFORE keys: an absent catalogue is the larger failure, and the
     # key check cannot see it.
-    gone = missing_catalogues()
+    gone = missing_catalogues(labels)
     if gone:
         shown = ", ".join(gone[:8]) + (" ..." if len(gone) > 8 else "")
-        print(f"Missing label catalogues: {len(gone)} — {shown}")
+        print(f"Missing label catalogues in {where}: {len(gone)} — {shown}")
         return 1
     # A regional catalogue whose parent is present falls through to it key by
     # key (core's language_fallbacks strips subtags), so it is allowed to carry
@@ -238,10 +219,10 @@ def main():
     # pins this locale to a wording the parent may later change. Deliberately
     # narrow: zh-hans and zh-hant have no zh.conf, so they stay fully gated.
     # Mirrors conf_inherits in claude/scripts/i18n_glossary.py.
-    present = {c.stem for c in LABELS.glob("*.conf")}
+    present = {c.stem for c in labels.glob("*.conf")}
     inherits = {loc for loc in present if "-" in loc and loc.rsplit("-", 1)[0] in present}
     failures = {}
-    for conf in sorted(LABELS.glob("*.conf")):
+    for conf in sorted(labels.glob("*.conf")):
         if conf.stem in OVERLAY or conf.stem in inherits:
             continue
         translated = parse(conf)
@@ -256,18 +237,18 @@ def main():
             value = translated.get(key, "")
             if not value:
                 missing.append(key)
-            elif value == en_value and not keep_english(en_value, conf.stem):
+            elif strict and value == en_value and not keep_english(en_value, conf.stem):
                 missing.append(key)
         if missing:
             failures[conf.stem] = missing
     if failures:
         total = sum(len(v) for v in failures.values())
-        print(f"Untranslated server labels: {total} across {len(failures)} locales")
+        print(f"Untranslated server labels in {where}: {total} across {len(failures)} locales")
         for lang in sorted(failures):
             keys = failures[lang]
             print(f"  {lang}: {len(keys)} missing (e.g. {', '.join(keys[:5])})")
         return 1
-    print("All server labels translated in every locale.")
+    print(f"All server labels in {where} translated in every locale.")
     return 0
 
 
