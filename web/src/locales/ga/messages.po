@@ -47,6 +47,7 @@ msgstr "(tusa)"
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
+#: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "[not set]"
 msgstr "[gan socrú]"
@@ -61,7 +62,7 @@ msgstr "{0, plural, one {# chomhad athraithe} two {# chomhad athraithe} few {# c
 msgid "{0, plural, one {# result} other {# results}}"
 msgstr "{0, plural, one {# thoradh} two {# thoradh} few {# thoradh} many {# dtoradh} other {# toradh}}"
 
-#. placeholder {0}: displayInfo.count
+#. placeholder {0}: displayInfo.rest
 #. placeholder {0}: selectedIds.length
 #. placeholder {0}: unknownIds.length
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -101,14 +102,18 @@ msgstr "{count, plural, one {#nóim} other {#nóim}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#sea} other {#sea}}"
 
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
+msgstr "{count, plural, one {Cóipeáilte gan # cheangaltán} two {Cóipeáilte gan # cheangaltán} few {Cóipeáilte gan # cheangaltán} many {Cóipeáilte gan # gceangaltán} other {Cóipeáilte gan # ceangaltán}}"
+
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
+msgstr "{count, plural, one {Easpórtáilte gan # cheangaltán} two {Easpórtáilte gan # cheangaltán} few {Easpórtáilte gan # cheangaltán} many {Easpórtáilte gan # gceangaltán} other {Easpórtáilte gan # ceangaltán}}"
+
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/tooltip.ts
 msgid "{day}, {from} to {to}"
 msgstr "{day}, {from} go {to}"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "{entityLabel} name"
-msgstr "Ainm {entityLabel}"
 
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
@@ -243,7 +248,7 @@ msgstr "Cuir mír seicliosta leis"
 msgid "Add class"
 msgstr "Cuir rang leis"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Cuir colún leis"
 
@@ -307,18 +312,24 @@ msgstr "Gach CRM"
 msgid "All day"
 msgstr "Lá iomlán"
 
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Allow anyone to search for {entityLabel}"
-msgstr "Ceadaigh d'aon duine {entityLabel} a chuardach"
+#: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to search for CRM"
+msgstr "Ceadaigh d'aon duine cuardach do CRM"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-msgid "Allow anyone to view and comment on CRM"
-msgstr "Ceadaigh d'aon duine an CRM a fheiceáil agus nótaí tráchta a chur air"
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to view CRM"
+msgstr "Ceadaigh d'aon duine an CRM a fheiceáil"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Allow sort by"
 msgstr "Ceadaigh sórtáil de réir"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Amber"
+msgstr "Ómra"
 
 #: ../../../lib/web/src/lib/api-response-interceptors.ts
 msgid "An error occurred"
@@ -351,7 +362,7 @@ msgstr "Stopfaidh aon rud atá liostáilte leis an bhfotha seo á fháil. Is fé
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "An bhfuil tú cinnte gur mian leat \"{0}\" a scriosadh?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "An bhfuil tú cinnte gur mian leat \"{title}\" agus an {count, plural, one {# mhír} two {# mhír} few {# mhír} many {# mír} other {# mír}} faoi a scriosadh? Ní féidir an gníomh seo a chealú."
 
@@ -456,10 +467,18 @@ msgstr "Meirge nuashonraithe"
 msgid "Binary file not shown"
 msgstr "Ní thaispeántar an comhad dénártha"
 
-#: ../../../lib/web/src/components/member-list.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Black"
+msgstr "Dubh"
+
 #: ../../../lib/web/src/components/member-list.tsx
 msgid "Block {name}"
 msgstr "Cuir bac ar {name}"
+
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Block member"
+msgstr "Cuir bac ar bhall"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -476,6 +495,11 @@ msgstr "Cuireadh bac le nascleanúint go nasc neamhiontaofa"
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Blocks"
 msgstr "Bloic"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Blue"
+msgstr "Gorm"
 
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 msgid "Board"
@@ -524,9 +548,9 @@ msgstr "Is féidir a bheith ina leanbh de"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Cealaigh"
 
@@ -605,7 +629,9 @@ msgstr "Roghnaigh am"
 msgid "Choose language"
 msgstr "Roghnaigh teanga"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Rang"
 
@@ -617,16 +643,13 @@ msgstr "Ranganna"
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
+#: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 msgid "Clear"
 msgstr "Glan"
-
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Clear all"
-msgstr "Glan an t-iomlán"
 
 #: ../../../lib/web/src/components/search-input.tsx
 msgid "Clear search"
@@ -643,13 +666,9 @@ msgstr "Dún"
 
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
+#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Close navigation"
 msgstr "Dún nascleanúint"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Close panel"
-msgstr "Dún an painéal"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Close panel / cancel"
@@ -754,10 +773,6 @@ msgstr "Níor aimsíodh an t-ábhar."
 msgid "Content not modified"
 msgstr "Níor athraíodh an t-ábhar"
 
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Contextual information and details."
-msgstr "Eolas comhthéacsúil agus sonraí."
-
 #: ../../../lib/web/src/components/responsive-confirm-dialog.tsx
 msgid "Continue"
 msgstr "Lean ar aghaidh"
@@ -792,25 +807,25 @@ msgstr "Cóipeáilte chuig an ngearrthaisce"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Cóipeáil"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "Cóipeáil CRM"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Cóipeáil an nasc"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "Cóip de {name}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "CRM á chóipeáil..."
 
@@ -818,7 +833,7 @@ msgstr "CRM á chóipeáil..."
 msgid "Could not load this document. Please try again later."
 msgstr "Níorbh fhéidir an cháipéis seo a luchtú. Bain triail eile as ar ball."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Níorbh fhéidir an chóip neamhchríochnaithe a bhaint"
 
@@ -845,10 +860,6 @@ msgstr "Níorbh fhéidir fíorú leis an gcuntas sin. Bain triail eile as le do 
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "Create"
 msgstr "Cruthaigh"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Create {entityLabel}"
-msgstr "Cruthaigh {entityLabel}"
 
 #: src/features/crms/components/create-crm-dialog.tsx
 #: src/features/crms/pages/crms-list-page.tsx
@@ -901,7 +912,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "Gníomhartha CRM"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "CRM cóipeáilte"
 
@@ -913,8 +924,8 @@ msgstr "CRM cruthaithe"
 msgid "CRM deleted"
 msgstr "CRM scriosta"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "Tá ainm CRM riachtanach"
 
@@ -939,14 +950,15 @@ msgstr "CRM nuashonraithe"
 msgid "CRMs"
 msgstr "CRManna"
 
-#: ../../../lib/web/src/components/map-view.tsx
-msgid "Current location"
-msgstr "Suíomh reatha"
-
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 msgid "Custom"
 msgstr "Saincheaptha"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Cyan"
+msgstr "Cian"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Dark"
@@ -1077,9 +1089,9 @@ msgstr "Íslitheach"
 msgid "Description"
 msgstr "Cur síos"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Dearadh"
 
@@ -1088,17 +1100,13 @@ msgstr "Dearadh"
 msgid "Design imported"
 msgstr "Dearadh iompórtáilte"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Dearadh amháin"
 
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Design, create, edit, comment, and view"
 msgstr "Dear, cruthaigh, cuir in eagar, déan trácht agus féach"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Details Panel"
-msgstr "Painéal Sonraí"
 
 #: ../../../lib/web/src/components/language-picker.tsx
 #: ../../../lib/web/src/components/timezone-select.tsx
@@ -1133,7 +1141,7 @@ msgstr "Dícheangailte"
 msgid "Dismiss"
 msgstr "Dún"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Dífhostaigh leid an chláir"
 
@@ -1151,7 +1159,7 @@ msgstr "Ní mheaitseálann sé an patrún riachtanach"
 msgid "Done"
 msgstr "Críochnaithe"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Cliceáil faoi dhó ar cholún chun ábhar a chur leis"
 
@@ -1170,14 +1178,18 @@ msgstr "Íoslódáil cúltaca ar dtús"
 msgid "Download failed"
 msgstr "Theip ar an íoslódáil"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "{filename} íoslódáilte"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Tarraing colúin chun iad a athordú"
+
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+msgid "Duplicated by"
+msgstr "Dúblaithe ag"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -1260,7 +1272,7 @@ msgstr "Earráid"
 msgid "Every minute"
 msgstr "Gach nóiméad"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Gach rud"
 
@@ -1283,11 +1295,11 @@ msgstr "Leathnaigh gach ceann"
 msgid "Expand sidebar"
 msgstr "Leathnaigh barra taoibh"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "Easpórtáil CSV"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Easpórtáil sonraí"
 
@@ -1307,7 +1319,7 @@ msgstr "Breise mór"
 msgid "Failed to add account"
 msgstr "Theip ar chuntas a chur leis"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Theip ar an gcolún a chur leis"
 
@@ -1318,8 +1330,8 @@ msgstr "Theip ar an gcolún a chur leis"
 msgid "Failed to copy"
 msgstr "Theip ar chóipeáil"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "Theip ar CRM a chóipeáil"
 
@@ -1335,7 +1347,12 @@ msgstr "Theip ar CRM a chruthú"
 msgid "Failed to create field"
 msgstr "Theip ar réimse a chruthú"
 
+#: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+msgid "Failed to create item"
+msgstr "Theip ar mhír a chruthú"
+
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/share-menu.tsx
 msgid "Failed to create link"
 msgstr "Theip ar nasc a chruthú"
@@ -1360,7 +1377,7 @@ msgstr "Theip ar cheangaltán a scriosadh"
 msgid "Failed to delete class"
 msgstr "Theip ar rang a scriosadh"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Theip ar an gcolún a scriosadh"
 
@@ -1388,7 +1405,7 @@ msgstr "Theip ar rogha a scriosadh"
 msgid "Failed to delete view"
 msgstr "Theip ar amharc a scriosadh"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Theip ar easpórtáil sonraí"
 
@@ -1463,7 +1480,7 @@ msgid "Failed to load video"
 msgstr "Theip ar an bhfíseán a lódáil"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Theip ar an mbogadh"
 
@@ -1471,7 +1488,7 @@ msgstr "Theip ar an mbogadh"
 msgid "Failed to post comment"
 msgstr "Theip ar nóta tráchta a phostáil"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Theip ar na colúin a atheagrú"
 
@@ -1484,7 +1501,7 @@ msgstr "Theip ar léamh comhaid"
 msgid "Failed to remove access"
 msgstr "Theip ar bhaint rochtana"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Theip ar an gcolún a athainmniú"
 
@@ -1526,8 +1543,8 @@ msgstr "Theip ar shocrú leibhéal rochtana"
 msgid "Failed to subscribe"
 msgstr "Theip ar shíntiús"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Theip ar dhíshíntiús"
 
@@ -1635,6 +1652,11 @@ msgstr "Ón téama"
 msgid "Go back"
 msgstr "Ar ais"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Green"
+msgstr "Glas"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Group"
 msgstr "Grúpa"
@@ -1647,6 +1669,10 @@ msgstr "Grúpáil de réir"
 #: ../../../lib/web/src/features/access/access-list.tsx
 msgid "Group: {0}"
 msgstr "Grúpa: {0}"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgid "Hex code"
+msgstr "Cód heics"
 
 #: ../../../lib/web/src/components/audit-timeline.tsx
 msgid "History"
@@ -1664,8 +1690,10 @@ msgid "Hot"
 msgstr "Te"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "ID"
 
@@ -1754,6 +1782,10 @@ msgstr "Mór"
 msgid "Layout"
 msgstr "Leagan amach"
 
+#: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+msgid "Letters, numbers, hyphens, and underscores only"
+msgstr "Litreacha, uimhreacha, fleiscíní agus fostríocanna amháin"
+
 #: ../../../lib/web/src/components/post-tags.tsx
 msgid "Letters, numbers, spaces, hyphens, and slashes only"
 msgstr "Litreacha, uimhreacha, spásanna, fleiscíní agus slaiseanna amháin"
@@ -1763,6 +1795,8 @@ msgid "Light"
 msgstr "Geal"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Links"
 msgstr "Naisc"
@@ -1792,7 +1826,7 @@ msgid "Loading item details"
 msgstr "Sonraí na míre á luchtú"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Á luchtú..."
 
@@ -1843,6 +1877,7 @@ msgid "Members"
 msgstr "Baill"
 
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
+#: ../../../lib/web/src/components/layout/mochi-menu.tsx
 msgid "Menu"
 msgstr "Roghchlár"
 
@@ -1878,9 +1913,19 @@ msgstr "Dé Luain"
 msgid "Month"
 msgstr "Mí"
 
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "More actions"
+msgstr "Tuilleadh gníomhartha"
+
 #: ../../../lib/web/src/components/options-menu.tsx
 msgid "More options"
 msgstr "Tuilleadh roghanna"
+
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "Move to"
+msgstr "Bog go"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 msgid "Moved"
@@ -1898,17 +1943,18 @@ msgstr "Á bhogadh go {0}"
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "Ainm"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "Ní féidir le hainm na carachtair < nó > a bheith ann"
 
@@ -1919,8 +1965,8 @@ msgstr "Tá ainm riachtanach"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "Caithfidh an t-ainm a bheith 1000 carachtar nó níos lú"
 
@@ -1930,8 +1976,8 @@ msgid "Network error"
 msgstr "Earráid líonra"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Nua"
 
@@ -1940,8 +1986,8 @@ msgctxt "sort order"
 msgid "New"
 msgstr "Is nuaí"
 
-#. placeholder {0}: className.toLowerCase()
-#: src/routes/_authenticated/$crmId/index.tsx
+#. placeholder {0}: String(className)
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "{0} nua"
 
@@ -2012,7 +2058,7 @@ msgstr "Ní féidir aon chineál míre a chruthú fós. Cruthaigh na míreanna t
 msgid "No matching objects"
 msgstr "Níl aon réad ag teacht"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Níl aon réad le heaspórtáil."
 
@@ -2029,10 +2075,6 @@ msgstr "Níor aimsíodh aon áit"
 #: ../../../lib/web/src/components/search-entity-page.tsx
 msgid "No results found"
 msgstr "Níor aimsíodh aon torthaí"
-
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "No results found."
-msgstr "Níor aimsíodh aon toradh."
 
 #: ../../../lib/web/src/components/timezone-select.tsx
 msgid "No time zone found."
@@ -2058,6 +2100,7 @@ msgstr "Níl aon amharc"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-field-editor.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
@@ -2117,10 +2160,6 @@ msgctxt "item number"
 msgid "Number"
 msgstr "Uimhir"
 
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "On"
-msgstr "Ann"
-
 #: ../../../lib/web/src/features/errors/not-found-error.tsx
 msgid "Oops! Page Not Found!"
 msgstr "Úps! Níor aimsíodh an leathanach!"
@@ -2147,7 +2186,6 @@ msgid "Open menu"
 msgstr "Oscail roghchlár"
 
 #: ../../../lib/web/src/components/layout/top-bar.tsx
-#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Open navigation"
 msgstr "Oscail nascleanúint"
 
@@ -2155,7 +2193,7 @@ msgstr "Oscail nascleanúint"
 msgid "Open option actions"
 msgstr "Oscail gníomhartha rogha"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Oscail gníomhartha leathanaigh"
 
@@ -2182,6 +2220,11 @@ msgstr "Ainm rogha"
 msgid "Options"
 msgstr "Roghanna"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Orange"
+msgstr "Oráiste"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Other"
 msgstr "Eile"
@@ -2194,7 +2237,7 @@ msgstr "Úinéir"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Tuismitheoir"
 
@@ -2223,7 +2266,12 @@ msgstr "Patrún (regex)"
 msgid "People"
 msgstr "Daoine"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Pink"
+msgstr "Bándearg"
+
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "Cuir rang amháin nó níos mó le dearadh an CRM."
 
@@ -2281,6 +2329,10 @@ msgid "Processing…"
 msgstr "Á phróiseáil…"
 
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
+msgid "Prompt reset to default"
+msgstr "Athshocraíodh an leid chuig réamhshocrú"
+
+#: ../../../lib/web/src/components/ai-prompts-editor.tsx
 msgid "Prompt saved"
 msgstr "Leid sábháilte"
 
@@ -2300,7 +2352,7 @@ msgstr "Ardaithe"
 msgid "Re-link your accounts on this server"
 msgstr "Athnasc do chuntais ar an bhfreastalaí seo"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Athordaigh colúin"
 
@@ -2327,6 +2379,11 @@ msgstr "Theip ar an taifeadadh. Bain triail eile as."
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Recording produced no audio"
 msgstr "Níl aon fhuaim sa taifeadadh"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Red"
+msgstr "Dearg"
 
 #: ../../../lib/web/src/components/layout/authenticated-layout.tsx
 msgid "Redirecting to login."
@@ -2365,20 +2422,14 @@ msgstr "Meabhrúchán"
 
 #: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/attachment-composer.tsx
+#: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/entity/add-field-dialog.tsx
 #: ../../../lib/web/src/features/access/access-list.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
 msgid "Remove"
 msgstr "Bain"
 
-#. placeholder {0}: filter.label
-#: ../../../lib/web/src/components/filter-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Remove {0} filter"
-msgstr "Bain scagaire {0}"
-
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -2419,6 +2470,10 @@ msgstr "Bain mír"
 msgid "Remove link"
 msgstr "Bain an nasc"
 
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Remove member"
+msgstr "Bain ball"
+
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Removing access..."
 msgstr "Rochtain á baint..."
@@ -2455,10 +2510,11 @@ msgstr "Á chur in ionad..."
 
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply"
 msgstr "Freagair"
 
-#. placeholder {0}: comment.name || comment.author
+#. placeholder {0}: comment.name
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply to {0}"
 msgstr "Freagair {0}"
@@ -2517,16 +2573,9 @@ msgid "RSS access revoked"
 msgstr "Rochtain RSS cúlghairthe"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: ../../../lib/web/src/components/options-menu.tsx
 msgid "RSS feed"
 msgstr "Fotha RSS"
-
-#: ../../../lib/web/src/components/options-menu.tsx
-msgid "RSS URL copied to clipboard"
-msgstr "Cóipeáladh URL RSS chuig an ngearrthaisce"
-
-#: src/features/crms/components/create-crm-dialog.tsx
-msgid "Sales CRM"
-msgstr "CRM Díolacháin"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Saturday"
@@ -2539,7 +2588,7 @@ msgstr "Dé Sathairn"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Sábháil"
 
@@ -2550,12 +2599,10 @@ msgstr "Á shábháil..."
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 #: ../../../lib/web/src/components/header-search.tsx
 #: ../../../lib/web/src/components/inline-entity-search.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/search-entity-page.tsx
-#: ../../../lib/web/src/components/search.tsx
 msgid "Search"
 msgstr "Cuardach"
 
@@ -2689,8 +2736,8 @@ msgstr "Rochtain á socrú..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Socruithe"
 
@@ -2737,6 +2784,11 @@ msgstr "Á shíniú amach..."
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Single line of text only"
 msgstr "Líne amháin téacs amháin"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Slate"
+msgstr "Liath sclátach"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 #: ../../../lib/web/src/lib/preference-utils.ts
@@ -2835,6 +2887,11 @@ msgstr "Ní mór don chlib a bheith 50 carachtar ar a mhéad"
 msgid "Tags"
 msgstr "Clibeanna"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Teal"
+msgstr "Glasghorm"
+
 #: ../../../lib/web/src/components/calendar/status.ts
 msgctxt "event status"
 msgid "Tentative"
@@ -2870,7 +2927,7 @@ msgstr "Tá an ceamara in úsáid cheana féin"
 msgid "The camera request was not answered"
 msgstr "Níor freagraíodh an t-iarratas ceamara"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "D'fhéadfadh nach bhfuil an chóip iomlán. Seiceáil í sula n-úsáideann tú í."
 
@@ -2916,7 +2973,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Scriosfaidh sé seo \"{0}\" agus a réada, nótaí tráchta agus ceangaltáin uile go buan. Ní féidir an gníomh seo a chealú."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Bainfidh sé seo \"{0}\" ó do thaobh-bharra agus stopfaidh sé nuashonruithe don CRM seo."
 
@@ -2947,13 +3004,6 @@ msgstr "Go dtí"
 #: ../../../lib/web/src/components/layout/nav-group.tsx
 msgid "Toggle section"
 msgstr "Scoránaigh an rannán"
-
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-msgid "Toggle sidebar"
-msgstr "Scoránaigh an barra taoibh"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Toggle view options"
@@ -2998,10 +3048,6 @@ msgstr "Máirt"
 msgid "Type"
 msgstr "Cineál"
 
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "Type a command or search"
-msgstr "Clóscríobh ordú nó cuardach"
-
 #: ../../../lib/web/src/components/game/game-chat-input.tsx
 msgid "Type a message"
 msgstr "Clóscríobh teachtaireacht"
@@ -3041,9 +3087,10 @@ msgstr "Stáit Aontaithe"
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
-#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
-#: ../../../lib/web/src/components/tree-row.tsx
+#: ../../../lib/web/src/components/entity/entity-queries.ts
+#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/tree-row.tsx
 #: ../../../lib/web/src/components/tree-table-header.tsx
 #: ../../../lib/web/src/features/accounts/types.ts
@@ -3051,22 +3098,22 @@ msgid "Unknown"
 msgstr "Anaithnid"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Díliostáil"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
 msgstr "Díliostáil ón CRM?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Díliostáilte"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Á dhíliostáil..."
 
@@ -3161,13 +3208,18 @@ msgstr "Rialuithe radhairc"
 msgid "View only"
 msgstr "Féach amháin"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Roghanna radhairc"
 
 #: src/features/editor/components/design-editor.tsx
 msgid "Views"
 msgstr "Amhairc"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Violet"
+msgstr "Corcairghorm"
 
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Voice recording is not supported in this browser"
@@ -3179,7 +3231,6 @@ msgid "Watch"
 msgstr "Faire"
 
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 msgid "Watched"
 msgstr "Faoi fhaire"
 
@@ -3195,6 +3246,11 @@ msgstr "Sheolamar cód fíoraithe chuig <0>{0}</0>. Cuir an cód isteach thíos 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Wednesday"
 msgstr "Céadaoin"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "White"
+msgstr "Bán"
 
 #: ../../../lib/web/src/components/calendar/date-header.tsx
 msgid "Year"

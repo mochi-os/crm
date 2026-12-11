@@ -47,6 +47,7 @@ msgstr "(ви)"
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
+#: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "[not set]"
 msgstr "[није постављено]"
@@ -61,7 +62,7 @@ msgstr "{0, plural, one {# датотека промењена} few {# дато�
 msgid "{0, plural, one {# result} other {# results}}"
 msgstr "{0, plural, one {# резултат} few {# резултата} other {# резултата}}"
 
-#. placeholder {0}: displayInfo.count
+#. placeholder {0}: displayInfo.rest
 #. placeholder {0}: selectedIds.length
 #. placeholder {0}: unknownIds.length
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -101,14 +102,18 @@ msgstr "{count, plural, one {#мин} other {#мин}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#нед} other {#нед}}"
 
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
+msgstr "{count, plural, one {Копирано без # прилога} few {Копирано без # прилога} other {Копирано без # прилога}}"
+
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
+msgstr "{count, plural, one {Извезено без # прилога} few {Извезено без # прилога} other {Извезено без # прилога}}"
+
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/tooltip.ts
 msgid "{day}, {from} to {to}"
 msgstr "{day}, од {from} до {to}"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "{entityLabel} name"
-msgstr "Назив {entityLabel}"
 
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
@@ -243,7 +248,7 @@ msgstr "Додај ставку чек-листе"
 msgid "Add class"
 msgstr "Додај класу"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Додај колону"
 
@@ -307,18 +312,24 @@ msgstr "Сви CRM-ови"
 msgid "All day"
 msgstr "Цео дан"
 
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Allow anyone to search for {entityLabel}"
-msgstr "Дозволи свима да траже {entityLabel}"
+#: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to search for CRM"
+msgstr "Дозволи свима да претражују CRM"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-msgid "Allow anyone to view and comment on CRM"
-msgstr "Дозволи свима да прегледају и коментаришу CRM"
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to view CRM"
+msgstr "Дозволи свима да прегледају CRM"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Allow sort by"
 msgstr "Дозволи сортирање по"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Amber"
+msgstr "Ћилибарска"
 
 #: ../../../lib/web/src/lib/api-response-interceptors.ts
 msgid "An error occurred"
@@ -351,7 +362,7 @@ msgstr "Све што је претплаћено на овај фид прес�
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "Да ли сте сигурни да желите да обришете „{0}“?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "Да ли сте сигурни да желите да обришете „{title}“ и {count, plural, one {# ставку} few {# ставке} other {# ставки}} испод ње? Ова радња се не може поништити."
 
@@ -456,10 +467,18 @@ msgstr "Банер ажуриран"
 msgid "Binary file not shown"
 msgstr "Бинарна датотека није приказана"
 
-#: ../../../lib/web/src/components/member-list.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Black"
+msgstr "Црна"
+
 #: ../../../lib/web/src/components/member-list.tsx
 msgid "Block {name}"
 msgstr "Блокирај {name}"
+
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Block member"
+msgstr "Блокирај члана"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -476,6 +495,11 @@ msgstr "Блокирана навигација на непоуздану вез
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Blocks"
 msgstr "Блокови"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Blue"
+msgstr "Плава"
 
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 msgid "Board"
@@ -524,9 +548,9 @@ msgstr "Може бити подређен"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Откажи"
 
@@ -605,7 +629,9 @@ msgstr "Изаберите време"
 msgid "Choose language"
 msgstr "Изаберите језик"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Класа"
 
@@ -617,16 +643,13 @@ msgstr "Класе"
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
+#: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 msgid "Clear"
 msgstr "Очисти"
-
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Clear all"
-msgstr "Очисти све"
 
 #: ../../../lib/web/src/components/search-input.tsx
 msgid "Clear search"
@@ -643,13 +666,9 @@ msgstr "Затвори"
 
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
+#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Close navigation"
 msgstr "Затвори навигацију"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Close panel"
-msgstr "Затвори панел"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Close panel / cancel"
@@ -754,10 +773,6 @@ msgstr "Садржај није пронађен."
 msgid "Content not modified"
 msgstr "Садржај није измењен"
 
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Contextual information and details."
-msgstr "Контекстуалне информације и детаљи."
-
 #: ../../../lib/web/src/components/responsive-confirm-dialog.tsx
 msgid "Continue"
 msgstr "Настави"
@@ -792,25 +807,25 @@ msgstr "Копирано у привремену меморију"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Копирај"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "Копирај CRM"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Копирај везу"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "Копија {name}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "Копирање CRM-а..."
 
@@ -818,7 +833,7 @@ msgstr "Копирање CRM-а..."
 msgid "Could not load this document. Please try again later."
 msgstr "Није могуће учитати овај документ. Покушајте поново касније."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Уклањање недовршене копије није успело"
 
@@ -845,10 +860,6 @@ msgstr "Није било могуће извршити проверу са ти
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "Create"
 msgstr "Креирај"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Create {entityLabel}"
-msgstr "Направи {entityLabel}"
 
 #: src/features/crms/components/create-crm-dialog.tsx
 #: src/features/crms/pages/crms-list-page.tsx
@@ -901,7 +912,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "CRM радње"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "CRM копиран"
 
@@ -913,8 +924,8 @@ msgstr "CRM креиран"
 msgid "CRM deleted"
 msgstr "CRM је обрисан"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "Назив CRM-а је обавезан"
 
@@ -939,14 +950,15 @@ msgstr "CRM је ажуриран"
 msgid "CRMs"
 msgstr "CRM-ови"
 
-#: ../../../lib/web/src/components/map-view.tsx
-msgid "Current location"
-msgstr "Тренутна локација"
-
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 msgid "Custom"
 msgstr "Прилагођено"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Cyan"
+msgstr "Цијан"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Dark"
@@ -1077,9 +1089,9 @@ msgstr "Опадајуће"
 msgid "Description"
 msgstr "Опис"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Дизајн"
 
@@ -1088,17 +1100,13 @@ msgstr "Дизајн"
 msgid "Design imported"
 msgstr "Дизајн увезен"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Само дизајн"
 
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Design, create, edit, comment, and view"
 msgstr "Дизајнирање, креирање, уређивање, коментарисање и преглед"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Details Panel"
-msgstr "Панел детаља"
 
 #: ../../../lib/web/src/components/language-picker.tsx
 #: ../../../lib/web/src/components/timezone-select.tsx
@@ -1133,7 +1141,7 @@ msgstr "Није повезано"
 msgid "Dismiss"
 msgstr "Одбаци"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Одбаци савет на табли"
 
@@ -1151,7 +1159,7 @@ msgstr "Не одговара траженом обрасцу"
 msgid "Done"
 msgstr "Готово"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Двапут кликните на колону да додате садржај"
 
@@ -1170,14 +1178,18 @@ msgstr "Прво преузмите резервну копију"
 msgid "Download failed"
 msgstr "Преузимање није успело"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "Преузето {filename}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Превуците колоне да их преуредите"
+
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+msgid "Duplicated by"
+msgstr "Дуплирано од стране"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -1260,7 +1272,7 @@ msgstr "Грешка"
 msgid "Every minute"
 msgstr "Сваки минут"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Све"
 
@@ -1283,11 +1295,11 @@ msgstr "Прошири све"
 msgid "Expand sidebar"
 msgstr "Прошири бочну траку"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "Извези CSV"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Извези податке"
 
@@ -1307,7 +1319,7 @@ msgstr "Веома велико"
 msgid "Failed to add account"
 msgstr "Додавање налога није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Додавање колоне није успело"
 
@@ -1318,8 +1330,8 @@ msgstr "Додавање колоне није успело"
 msgid "Failed to copy"
 msgstr "Копирање није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "Копирање CRM-а није успело"
 
@@ -1335,7 +1347,12 @@ msgstr "Креирање CRM-а није успело"
 msgid "Failed to create field"
 msgstr "Креирање поља није успело"
 
+#: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+msgid "Failed to create item"
+msgstr "Креирање ставке није успело"
+
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/share-menu.tsx
 msgid "Failed to create link"
 msgstr "Креирање везе није успело"
@@ -1360,7 +1377,7 @@ msgstr "Брисање прилога није успело"
 msgid "Failed to delete class"
 msgstr "Брисање класе није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Брисање колоне није успело"
 
@@ -1388,7 +1405,7 @@ msgstr "Брисање опције није успело"
 msgid "Failed to delete view"
 msgstr "Брисање приказа није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Извоз података није успео"
 
@@ -1463,7 +1480,7 @@ msgid "Failed to load video"
 msgstr "Видео није могао да се учита"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Премештање није успело"
 
@@ -1471,7 +1488,7 @@ msgstr "Премештање није успело"
 msgid "Failed to post comment"
 msgstr "Објављивање коментара није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Промена редоследа колона није успела"
 
@@ -1484,7 +1501,7 @@ msgstr "Читање датотеке није успело"
 msgid "Failed to remove access"
 msgstr "Уклањање приступа није успело"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Преименовање колоне није успело"
 
@@ -1526,8 +1543,8 @@ msgstr "Постављање нивоа приступа није успело"
 msgid "Failed to subscribe"
 msgstr "Претплата није успела"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Прекидање претплате није успело"
 
@@ -1635,6 +1652,11 @@ msgstr "Из теме"
 msgid "Go back"
 msgstr "Назад"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Green"
+msgstr "Зелена"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Group"
 msgstr "Група"
@@ -1647,6 +1669,10 @@ msgstr "Групиши по"
 #: ../../../lib/web/src/features/access/access-list.tsx
 msgid "Group: {0}"
 msgstr "Група: {0}"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgid "Hex code"
+msgstr "Хексадецимални код"
 
 #: ../../../lib/web/src/components/audit-timeline.tsx
 msgid "History"
@@ -1664,8 +1690,10 @@ msgid "Hot"
 msgstr "Популарно"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "ID"
 
@@ -1754,6 +1782,10 @@ msgstr "Велико"
 msgid "Layout"
 msgstr "Распоред"
 
+#: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+msgid "Letters, numbers, hyphens, and underscores only"
+msgstr "Само слова, бројеви, цртице и доње црте"
+
 #: ../../../lib/web/src/components/post-tags.tsx
 msgid "Letters, numbers, spaces, hyphens, and slashes only"
 msgstr "Само слова, бројеви, размаци, цртице и косе црте"
@@ -1763,6 +1795,8 @@ msgid "Light"
 msgstr "Светло"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Links"
 msgstr "Везе"
@@ -1792,7 +1826,7 @@ msgid "Loading item details"
 msgstr "Учитавање детаља ставке"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Учитавање..."
 
@@ -1843,6 +1877,7 @@ msgid "Members"
 msgstr "Чланови"
 
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
+#: ../../../lib/web/src/components/layout/mochi-menu.tsx
 msgid "Menu"
 msgstr "Мени"
 
@@ -1878,9 +1913,19 @@ msgstr "Понедељак"
 msgid "Month"
 msgstr "Месец"
 
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "More actions"
+msgstr "Више радњи"
+
 #: ../../../lib/web/src/components/options-menu.tsx
 msgid "More options"
 msgstr "Још опција"
+
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "Move to"
+msgstr "Премести у"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 msgid "Moved"
@@ -1898,17 +1943,18 @@ msgstr "Премештање на {0}"
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "Назив"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "Назив не може да садржи знакове < или >"
 
@@ -1919,8 +1965,8 @@ msgstr "Назив је обавезан"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "Назив мора имати 1000 знакова или мање"
 
@@ -1930,8 +1976,8 @@ msgid "Network error"
 msgstr "Грешка мреже"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Ново"
 
@@ -1940,8 +1986,8 @@ msgctxt "sort order"
 msgid "New"
 msgstr "Најновије"
 
-#. placeholder {0}: className.toLowerCase()
-#: src/routes/_authenticated/$crmId/index.tsx
+#. placeholder {0}: String(className)
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "Ново {0}"
 
@@ -2012,7 +2058,7 @@ msgstr "Још се не могу креирати типови ставки. П
 msgid "No matching objects"
 msgstr "Нема одговарајућих објеката"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Нема објеката за извоз."
 
@@ -2029,10 +2075,6 @@ msgstr "Нема пронађених места"
 #: ../../../lib/web/src/components/search-entity-page.tsx
 msgid "No results found"
 msgstr "Није пронађен ниједан резултат"
-
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "No results found."
-msgstr "Нема пронађених резултата."
 
 #: ../../../lib/web/src/components/timezone-select.tsx
 msgid "No time zone found."
@@ -2058,6 +2100,7 @@ msgstr "Нема прегледа"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-field-editor.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
@@ -2117,10 +2160,6 @@ msgctxt "item number"
 msgid "Number"
 msgstr "Број"
 
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "On"
-msgstr "Укључено"
-
 #: ../../../lib/web/src/features/errors/not-found-error.tsx
 msgid "Oops! Page Not Found!"
 msgstr "Упс! Страница није пронађена!"
@@ -2147,7 +2186,6 @@ msgid "Open menu"
 msgstr "Отвори мени"
 
 #: ../../../lib/web/src/components/layout/top-bar.tsx
-#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Open navigation"
 msgstr "Отвори навигацију"
 
@@ -2155,7 +2193,7 @@ msgstr "Отвори навигацију"
 msgid "Open option actions"
 msgstr "Отвори акције опције"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Отвори акције странице"
 
@@ -2182,6 +2220,11 @@ msgstr "Назив опције"
 msgid "Options"
 msgstr "Опције"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Orange"
+msgstr "Наранџаста"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Other"
 msgstr "Друго"
@@ -2194,7 +2237,7 @@ msgstr "Власник"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Родитељ"
 
@@ -2223,7 +2266,12 @@ msgstr "Шаблон (regex)"
 msgid "People"
 msgstr "Људи"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Pink"
+msgstr "Ружичаста"
+
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "Молимо додајте једну или више класа у CRM дизајн."
 
@@ -2281,6 +2329,10 @@ msgid "Processing…"
 msgstr "Обрада…"
 
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
+msgid "Prompt reset to default"
+msgstr "Упит враћен на подразумевано"
+
+#: ../../../lib/web/src/components/ai-prompts-editor.tsx
 msgid "Prompt saved"
 msgstr "Упит сачуван"
 
@@ -2300,7 +2352,7 @@ msgstr "Издигнуто"
 msgid "Re-link your accounts on this server"
 msgstr "Поново повежите налоге на овом серверу"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Преуреди колоне"
 
@@ -2327,6 +2379,11 @@ msgstr "Снимање није успело. Покушајте поново."
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Recording produced no audio"
 msgstr "Снимак не садржи звук"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Red"
+msgstr "Црвена"
 
 #: ../../../lib/web/src/components/layout/authenticated-layout.tsx
 msgid "Redirecting to login."
@@ -2365,20 +2422,14 @@ msgstr "Подсетник"
 
 #: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/attachment-composer.tsx
+#: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/entity/add-field-dialog.tsx
 #: ../../../lib/web/src/features/access/access-list.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
 msgid "Remove"
 msgstr "Уклони"
 
-#. placeholder {0}: filter.label
-#: ../../../lib/web/src/components/filter-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Remove {0} filter"
-msgstr "Уклони филтер {0}"
-
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -2419,6 +2470,10 @@ msgstr "Уклони ставку"
 msgid "Remove link"
 msgstr "Уклони везу"
 
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Remove member"
+msgstr "Уклони члана"
+
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Removing access..."
 msgstr "Уклањање приступа..."
@@ -2455,10 +2510,11 @@ msgstr "Замењивање..."
 
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply"
 msgstr "Одговори"
 
-#. placeholder {0}: comment.name || comment.author
+#. placeholder {0}: comment.name
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply to {0}"
 msgstr "Одговори {0}"
@@ -2517,16 +2573,9 @@ msgid "RSS access revoked"
 msgstr "RSS приступ опозван"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: ../../../lib/web/src/components/options-menu.tsx
 msgid "RSS feed"
 msgstr "RSS фид"
-
-#: ../../../lib/web/src/components/options-menu.tsx
-msgid "RSS URL copied to clipboard"
-msgstr "RSS URL копиран у клипборд"
-
-#: src/features/crms/components/create-crm-dialog.tsx
-msgid "Sales CRM"
-msgstr "CRM за продају"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Saturday"
@@ -2539,7 +2588,7 @@ msgstr "Субота"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Сачувај"
 
@@ -2550,12 +2599,10 @@ msgstr "Чување..."
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 #: ../../../lib/web/src/components/header-search.tsx
 #: ../../../lib/web/src/components/inline-entity-search.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/search-entity-page.tsx
-#: ../../../lib/web/src/components/search.tsx
 msgid "Search"
 msgstr "Претражи"
 
@@ -2689,8 +2736,8 @@ msgstr "Постављање приступа..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Подешавања"
 
@@ -2737,6 +2784,11 @@ msgstr "Одјављивање..."
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Single line of text only"
 msgstr "Само један ред текста"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Slate"
+msgstr "Шкриљасто сива"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 #: ../../../lib/web/src/lib/preference-utils.ts
@@ -2835,6 +2887,11 @@ msgstr "Ознака сме имати највише 50 знакова"
 msgid "Tags"
 msgstr "Ознаке"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Teal"
+msgstr "Плавозелена"
+
 #: ../../../lib/web/src/components/calendar/status.ts
 msgctxt "event status"
 msgid "Tentative"
@@ -2870,7 +2927,7 @@ msgstr "Камера се већ користи"
 msgid "The camera request was not answered"
 msgstr "На захтев за камеру није одговорено"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "Копија можда није потпуна. Проверите је пре него што је употребите."
 
@@ -2916,7 +2973,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Ово ће трајно избрисати „{0}“ и све његове објекте, коментаре и прилоге. Ова акција се не може опозвати."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Ово ће уклонити „{0}“ из твоје бочне траке и зауставити ажурирања за овај CRM."
 
@@ -2947,13 +3004,6 @@ msgstr "До"
 #: ../../../lib/web/src/components/layout/nav-group.tsx
 msgid "Toggle section"
 msgstr "Прикажи/сакриј одељак"
-
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-msgid "Toggle sidebar"
-msgstr "Пребаци бочну траку"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Toggle view options"
@@ -2998,10 +3048,6 @@ msgstr "Уторак"
 msgid "Type"
 msgstr "Тип"
 
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "Type a command or search"
-msgstr "Откуцај команду или претрагу"
-
 #: ../../../lib/web/src/components/game/game-chat-input.tsx
 msgid "Type a message"
 msgstr "Откуцај поруку"
@@ -3041,9 +3087,10 @@ msgstr "Сједињене Америчке Државе"
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
-#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
-#: ../../../lib/web/src/components/tree-row.tsx
+#: ../../../lib/web/src/components/entity/entity-queries.ts
+#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/tree-row.tsx
 #: ../../../lib/web/src/components/tree-table-header.tsx
 #: ../../../lib/web/src/features/accounts/types.ts
@@ -3051,22 +3098,22 @@ msgid "Unknown"
 msgstr "Непознато"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Прекини претплату"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
 msgstr "Прекинути претплату на CRM?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Претплата прекинута"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Прекидање претплате..."
 
@@ -3161,13 +3208,18 @@ msgstr "Контроле приказа"
 msgid "View only"
 msgstr "Само приказ"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Опције приказа"
 
 #: src/features/editor/components/design-editor.tsx
 msgid "Views"
 msgstr "Прикази"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Violet"
+msgstr "Љубичаста"
 
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Voice recording is not supported in this browser"
@@ -3179,7 +3231,6 @@ msgid "Watch"
 msgstr "Прати"
 
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 msgid "Watched"
 msgstr "Праћено"
 
@@ -3195,6 +3246,11 @@ msgstr "Послали смо кôд за потврду на <0>{0}</0>. Уне
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Wednesday"
 msgstr "Среда"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "White"
+msgstr "Бела"
 
 #: ../../../lib/web/src/components/calendar/date-header.tsx
 msgid "Year"

@@ -47,6 +47,7 @@ msgstr "(anjeun)"
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
+#: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "[not set]"
 msgstr "[teu disetel]"
@@ -61,7 +62,7 @@ msgstr "{0, plural, one {# file dirobah} other {# file dirobah}}"
 msgid "{0, plural, one {# result} other {# results}}"
 msgstr "{0, plural, one {# hasil} other {# hasil}}"
 
-#. placeholder {0}: displayInfo.count
+#. placeholder {0}: displayInfo.rest
 #. placeholder {0}: selectedIds.length
 #. placeholder {0}: unknownIds.length
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -101,14 +102,18 @@ msgstr "{count, plural, one {#mnt} other {#mnt}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#mgg} other {#mgg}}"
 
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
+msgstr "{count, plural, other {Disalin tanpa # lampiran}}"
+
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
+msgstr "{count, plural, other {Diékspor tanpa # lampiran}}"
+
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/tooltip.ts
 msgid "{day}, {from} to {to}"
 msgstr "{day}, {from} nepi ka {to}"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "{entityLabel} name"
-msgstr "Ngaran {entityLabel}"
 
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
@@ -243,7 +248,7 @@ msgstr "Tambah item ceklis"
 msgid "Add class"
 msgstr "Tambah kelas"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Tambah kolom"
 
@@ -307,18 +312,24 @@ msgstr "Sadaya CRM"
 msgid "All day"
 msgstr "Sapoé pinuh"
 
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Allow anyone to search for {entityLabel}"
-msgstr "Idinan saha waé néangan {entityLabel}"
+#: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to search for CRM"
+msgstr "Idinkeun saha waé néangan CRM"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-msgid "Allow anyone to view and comment on CRM"
-msgstr "Idinkeun saha waé ningali jeung mairan CRM"
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to view CRM"
+msgstr "Idinkeun saha waé ningali CRM"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Allow sort by"
 msgstr "Idinkeun urutkeun ku"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Amber"
+msgstr "Ambar"
 
 #: ../../../lib/web/src/lib/api-response-interceptors.ts
 msgid "An error occurred"
@@ -351,7 +362,7 @@ msgstr "Sagala nu ngalanggan feed ieu bakal eureun narima. Anjeun bisa nyalin UR
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "Anjeun yakin hayang ngahapus \"{0}\"?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "Anjeun yakin hayang ngahapus \"{title}\" jeung {count, plural, one {# barang} other {# barang}} di handapeunana? Aksi ieu teu bisa dibalikeun."
 
@@ -456,10 +467,18 @@ msgstr "Banner diropéa"
 msgid "Binary file not shown"
 msgstr "Berkas binér henteu dipintonkeun"
 
-#: ../../../lib/web/src/components/member-list.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Black"
+msgstr "Hideung"
+
 #: ../../../lib/web/src/components/member-list.tsx
 msgid "Block {name}"
 msgstr "Blokir {name}"
+
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Block member"
+msgstr "Blokir anggota"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -476,6 +495,11 @@ msgstr "Navigasi ka link nu teu dipercaya diblokir"
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Blocks"
 msgstr "Blok"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Blue"
+msgstr "Biru"
 
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 msgid "Board"
@@ -524,9 +548,9 @@ msgstr "Bisa jadi anak ti"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Batalkeun"
 
@@ -605,7 +629,9 @@ msgstr "Pilih waktos"
 msgid "Choose language"
 msgstr "Pilih basa"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Kelas"
 
@@ -617,16 +643,13 @@ msgstr "Kelas"
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
+#: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 msgid "Clear"
 msgstr "Bersihkeun"
-
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Clear all"
-msgstr "Bersihkeun sadaya"
 
 #: ../../../lib/web/src/components/search-input.tsx
 msgid "Clear search"
@@ -643,13 +666,9 @@ msgstr "Tutup"
 
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
+#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Close navigation"
 msgstr "Tutup navigasi"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Close panel"
-msgstr "Tutup panel"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Close panel / cancel"
@@ -754,10 +773,6 @@ msgstr "Eusi teu kapanggih."
 msgid "Content not modified"
 msgstr "Eusi teu dirobah"
 
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Contextual information and details."
-msgstr "Inpormasi konteks jeung détil."
-
 #: ../../../lib/web/src/components/responsive-confirm-dialog.tsx
 msgid "Continue"
 msgstr "Teruskeun"
@@ -792,25 +807,25 @@ msgstr "Disalin ka clipboard"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Salin"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "Salin CRM"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Salin tautan"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "Salinan {name}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "Nyalin CRM..."
 
@@ -818,7 +833,7 @@ msgstr "Nyalin CRM..."
 msgid "Could not load this document. Please try again later."
 msgstr "Teu bisa ngamuat dokumén ieu. Mangga cobian deui engké."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Teu bisa miceun salinan nu teu acan réngsé"
 
@@ -845,10 +860,6 @@ msgstr "Teu tiasa diverifikasi nganggo akun éta. Mangga cobian deui."
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "Create"
 msgstr "Jieun"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Create {entityLabel}"
-msgstr "Jieun {entityLabel}"
 
 #: src/features/crms/components/create-crm-dialog.tsx
 #: src/features/crms/pages/crms-list-page.tsx
@@ -901,7 +912,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "Lampah CRM"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "CRM disalin"
 
@@ -913,8 +924,8 @@ msgstr "CRM dijieun"
 msgid "CRM deleted"
 msgstr "CRM dihapus"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "Ngaran CRM kudu diisi"
 
@@ -939,14 +950,15 @@ msgstr "CRM diropéa"
 msgid "CRMs"
 msgstr "CRM"
 
-#: ../../../lib/web/src/components/map-view.tsx
-msgid "Current location"
-msgstr "Lokasi ayeuna"
-
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 msgid "Custom"
 msgstr "Kustom"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Cyan"
+msgstr "Sian"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Dark"
@@ -1077,9 +1089,9 @@ msgstr "Turun"
 msgid "Description"
 msgstr "Pedaran"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Désain"
 
@@ -1088,17 +1100,13 @@ msgstr "Désain"
 msgid "Design imported"
 msgstr "Désain diimpor"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Désain wungkul"
 
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Design, create, edit, comment, and view"
 msgstr "Ngarancang, nyieun, ngédit, méré koméntar, jeung nempo"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Details Panel"
-msgstr "Panel Détil"
 
 #: ../../../lib/web/src/components/language-picker.tsx
 #: ../../../lib/web/src/components/timezone-select.tsx
@@ -1133,7 +1141,7 @@ msgstr "Pegat"
 msgid "Dismiss"
 msgstr "Tutup"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Pasini hint papan"
 
@@ -1151,7 +1159,7 @@ msgstr "Teu cocog jeung pola nu diperlukeun"
 msgid "Done"
 msgstr "Beres"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Klik dua kali kolom pikeun nambihan eusi"
 
@@ -1170,14 +1178,18 @@ msgstr "Unduh cadangan heula"
 msgid "Download failed"
 msgstr "Gagal ngunduh"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "Geus diunduh {filename}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Sered kolom pikeun nyusun deui"
+
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+msgid "Duplicated by"
+msgstr "Diduplikasi ku"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -1260,7 +1272,7 @@ msgstr "Kasalahan"
 msgid "Every minute"
 msgstr "Unggal menit"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Sadayana"
 
@@ -1283,11 +1295,11 @@ msgstr "Buka sadayana"
 msgid "Expand sidebar"
 msgstr "Lugar sidebar"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "Ékspor CSV"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Ékspor data"
 
@@ -1307,7 +1319,7 @@ msgstr "Gedé pisan"
 msgid "Failed to add account"
 msgstr "Gagal nambahkeun akun"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Gagal nambahkeun kolom"
 
@@ -1318,8 +1330,8 @@ msgstr "Gagal nambahkeun kolom"
 msgid "Failed to copy"
 msgstr "Gagal nyalin"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "Gagal nyalin CRM"
 
@@ -1335,7 +1347,12 @@ msgstr "Gagal nyieun CRM"
 msgid "Failed to create field"
 msgstr "Gagal nyieun widang"
 
+#: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+msgid "Failed to create item"
+msgstr "Gagal nyieun item"
+
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/share-menu.tsx
 msgid "Failed to create link"
 msgstr "Gagal nyieun tautan"
@@ -1360,7 +1377,7 @@ msgstr "Gagal mupus lampiran"
 msgid "Failed to delete class"
 msgstr "Gagal mupus kelas"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Gagal mupus kolom"
 
@@ -1388,7 +1405,7 @@ msgstr "Gagal mupus pilihan"
 msgid "Failed to delete view"
 msgstr "Gagal mupus tinggalan"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Gagal ngékspor data"
 
@@ -1463,7 +1480,7 @@ msgid "Failed to load video"
 msgstr "Gagal ngamuat video"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Gagal mindahkeun"
 
@@ -1471,7 +1488,7 @@ msgstr "Gagal mindahkeun"
 msgid "Failed to post comment"
 msgstr "Gagal ngirim koméntar"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Gagal nyusun ulang kolom"
 
@@ -1484,7 +1501,7 @@ msgstr "Gagal maca berkas"
 msgid "Failed to remove access"
 msgstr "Gagal mupus aksés"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Gagal ngaganti ngaran kolom"
 
@@ -1526,8 +1543,8 @@ msgstr "Gagal nyetél level aksés"
 msgid "Failed to subscribe"
 msgstr "Gagal langganan"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Gagal eureun langganan"
 
@@ -1635,6 +1652,11 @@ msgstr "Tina téma"
 msgid "Go back"
 msgstr "Mundur"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Green"
+msgstr "Héjo"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Group"
 msgstr "Grup"
@@ -1647,6 +1669,10 @@ msgstr "Kelompokkeun dumasar"
 #: ../../../lib/web/src/features/access/access-list.tsx
 msgid "Group: {0}"
 msgstr "Grup: {0}"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgid "Hex code"
+msgstr "Kode heks"
 
 #: ../../../lib/web/src/components/audit-timeline.tsx
 msgid "History"
@@ -1664,8 +1690,10 @@ msgid "Hot"
 msgstr "Panas"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "ID"
 
@@ -1754,6 +1782,10 @@ msgstr "Gedé"
 msgid "Layout"
 msgstr "Tata letak"
 
+#: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+msgid "Letters, numbers, hyphens, and underscores only"
+msgstr "Ngan hurup, angka, tanda hubung, jeung garis handap"
+
 #: ../../../lib/web/src/components/post-tags.tsx
 msgid "Letters, numbers, spaces, hyphens, and slashes only"
 msgstr "Ngan hurup, angka, spasi, tanda hubung, jeung garis miring"
@@ -1763,6 +1795,8 @@ msgid "Light"
 msgstr "Caang"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Links"
 msgstr "Tautan"
@@ -1792,7 +1826,7 @@ msgid "Loading item details"
 msgstr "Muat detil item"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Muat..."
 
@@ -1843,6 +1877,7 @@ msgid "Members"
 msgstr "Anggota"
 
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
+#: ../../../lib/web/src/components/layout/mochi-menu.tsx
 msgid "Menu"
 msgstr "Menu"
 
@@ -1878,9 +1913,19 @@ msgstr "Senén"
 msgid "Month"
 msgstr "Bulan"
 
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "More actions"
+msgstr "Tindakan séjén"
+
 #: ../../../lib/web/src/components/options-menu.tsx
 msgid "More options"
 msgstr "Pilihan séjén"
+
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "Move to"
+msgstr "Pindahkeun ka"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 msgid "Moved"
@@ -1898,17 +1943,18 @@ msgstr "Mindahkeun ka {0}"
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "Ngaran"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "Ngaran teu meunang ngandung karakter < atawa >"
 
@@ -1919,8 +1965,8 @@ msgstr "Ngaran kudu diisi"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "Ngaran kudu 1000 karakter atawa kurang"
 
@@ -1930,8 +1976,8 @@ msgid "Network error"
 msgstr "Kasalahan jaringan"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Anyar"
 
@@ -1940,8 +1986,8 @@ msgctxt "sort order"
 msgid "New"
 msgstr "Panganyarna"
 
-#. placeholder {0}: className.toLowerCase()
-#: src/routes/_authenticated/$crmId/index.tsx
+#. placeholder {0}: String(className)
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "{0} Anyar"
 
@@ -2012,7 +2058,7 @@ msgstr "Teu aya jenis item nu bisa dijieun. Jieun heula item kolot nu diperlukeu
 msgid "No matching objects"
 msgstr "Teu aya objék cocog"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Teu aya objék pikeun diékspor."
 
@@ -2029,10 +2075,6 @@ msgstr "Teu manggih tempat"
 #: ../../../lib/web/src/components/search-entity-page.tsx
 msgid "No results found"
 msgstr "Teu aya hasil"
-
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "No results found."
-msgstr "Teu manggih hasil."
 
 #: ../../../lib/web/src/components/timezone-select.tsx
 msgid "No time zone found."
@@ -2058,6 +2100,7 @@ msgstr "Teu aya tempoan"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-field-editor.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
@@ -2117,10 +2160,6 @@ msgctxt "item number"
 msgid "Number"
 msgstr "Nomer"
 
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "On"
-msgstr "Hurung"
-
 #: ../../../lib/web/src/features/errors/not-found-error.tsx
 msgid "Oops! Page Not Found!"
 msgstr "Aduh! Kaca Teu Kapanggih!"
@@ -2147,7 +2186,6 @@ msgid "Open menu"
 msgstr "Buka menu"
 
 #: ../../../lib/web/src/components/layout/top-bar.tsx
-#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Open navigation"
 msgstr "Buka navigasi"
 
@@ -2155,7 +2193,7 @@ msgstr "Buka navigasi"
 msgid "Open option actions"
 msgstr "Buka aksi pilihan"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Buka aksi kaca"
 
@@ -2182,6 +2220,11 @@ msgstr "Ngaran pilihan"
 msgid "Options"
 msgstr "Pilihan"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Orange"
+msgstr "Oranyeu"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Other"
 msgstr "Séjén"
@@ -2194,7 +2237,7 @@ msgstr "Nu boga"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Kolot"
 
@@ -2223,7 +2266,12 @@ msgstr "Pola (regex)"
 msgid "People"
 msgstr "Jalma"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Pink"
+msgstr "Kayas"
+
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "Mangga tambahkeun hiji atawa leuwih kelas kana desain CRM."
 
@@ -2281,6 +2329,10 @@ msgid "Processing…"
 msgstr "Ngolah…"
 
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
+msgid "Prompt reset to default"
+msgstr "Prompt disetel ulang ka baku"
+
+#: ../../../lib/web/src/components/ai-prompts-editor.tsx
 msgid "Prompt saved"
 msgstr "Prompt disimpen"
 
@@ -2300,7 +2352,7 @@ msgstr "Diangkat"
 msgid "Re-link your accounts on this server"
 msgstr "Sambungkeun deui akun anjeun dina server ieu"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Susun ulang kolom"
 
@@ -2327,6 +2379,11 @@ msgstr "Rékaman gagal. Mangga cobaan deui."
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Recording produced no audio"
 msgstr "Rékaman euweuh sorana"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Red"
+msgstr "Beureum"
 
 #: ../../../lib/web/src/components/layout/authenticated-layout.tsx
 msgid "Redirecting to login."
@@ -2365,20 +2422,14 @@ msgstr "Panginget"
 
 #: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/attachment-composer.tsx
+#: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/entity/add-field-dialog.tsx
 #: ../../../lib/web/src/features/access/access-list.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
 msgid "Remove"
 msgstr "Pupus"
 
-#. placeholder {0}: filter.label
-#: ../../../lib/web/src/components/filter-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Remove {0} filter"
-msgstr "Cabut filter {0}"
-
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -2419,6 +2470,10 @@ msgstr "Cabut item"
 msgid "Remove link"
 msgstr "Hapus tautan"
 
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Remove member"
+msgstr "Cabut anggota"
+
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Removing access..."
 msgstr "Mupus aksés..."
@@ -2455,10 +2510,11 @@ msgstr "Ngaganti..."
 
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply"
 msgstr "Bales"
 
-#. placeholder {0}: comment.name || comment.author
+#. placeholder {0}: comment.name
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply to {0}"
 msgstr "Bales ka {0}"
@@ -2517,16 +2573,9 @@ msgid "RSS access revoked"
 msgstr "Aksés RSS dicabut"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: ../../../lib/web/src/components/options-menu.tsx
 msgid "RSS feed"
 msgstr "Feed RSS"
-
-#: ../../../lib/web/src/components/options-menu.tsx
-msgid "RSS URL copied to clipboard"
-msgstr "URL RSS disalin ka clipboard"
-
-#: src/features/crms/components/create-crm-dialog.tsx
-msgid "Sales CRM"
-msgstr "CRM Jualan"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Saturday"
@@ -2539,7 +2588,7 @@ msgstr "Saptu"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Simpen"
 
@@ -2550,12 +2599,10 @@ msgstr "Nyimpen..."
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 #: ../../../lib/web/src/components/header-search.tsx
 #: ../../../lib/web/src/components/inline-entity-search.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/search-entity-page.tsx
-#: ../../../lib/web/src/components/search.tsx
 msgid "Search"
 msgstr "Paluruh"
 
@@ -2689,8 +2736,8 @@ msgstr "Ngatur aksés..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Setélan"
 
@@ -2737,6 +2784,11 @@ msgstr "Kaluar..."
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Single line of text only"
 msgstr "Hiji baris téks wungkul"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Slate"
+msgstr "Kulawu batu tulis"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 #: ../../../lib/web/src/lib/preference-utils.ts
@@ -2835,6 +2887,11 @@ msgstr "Tag kudu 50 karakter atawa kurang"
 msgid "Tags"
 msgstr "Tag"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Teal"
+msgstr "Héjo kabiru-biruan"
+
 #: ../../../lib/web/src/components/calendar/status.ts
 msgctxt "event status"
 msgid "Tentative"
@@ -2870,7 +2927,7 @@ msgstr "Kaméra geus dipaké"
 msgid "The camera request was not answered"
 msgstr "Paménta kaméra teu diwaler"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "Salinanana bisa jadi teu lengkep. Pariksa heula saméméh dipaké."
 
@@ -2916,7 +2973,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Ieu bakal ngahapus permanén \"{0}\" sarta sagala objék, koméntar, sarta lampiranna. Aksi ieu teu tiasa dibatalkeun."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Ieu bakal nyabut \"{0}\" tina sidebar anjeun sarta ngeureunkeun apdet pikeun CRM ieu."
 
@@ -2947,13 +3004,6 @@ msgstr "Ka"
 #: ../../../lib/web/src/components/layout/nav-group.tsx
 msgid "Toggle section"
 msgstr "Toggle bagian"
-
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-msgid "Toggle sidebar"
-msgstr "Ganti bilah samping"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Toggle view options"
@@ -2998,10 +3048,6 @@ msgstr "Salasa"
 msgid "Type"
 msgstr "Tipe"
 
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "Type a command or search"
-msgstr "Ketik paréntah atawa pamilarian"
-
 #: ../../../lib/web/src/components/game/game-chat-input.tsx
 msgid "Type a message"
 msgstr "Ketik pesen"
@@ -3041,9 +3087,10 @@ msgstr "Amérika Serikat"
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
-#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
-#: ../../../lib/web/src/components/tree-row.tsx
+#: ../../../lib/web/src/components/entity/entity-queries.ts
+#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/tree-row.tsx
 #: ../../../lib/web/src/components/tree-table-header.tsx
 #: ../../../lib/web/src/features/accounts/types.ts
@@ -3051,22 +3098,22 @@ msgid "Unknown"
 msgstr "Teu dipikanyaho"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Hentikeun langganan"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
 msgstr "Hentikeun langganan ti CRM?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Henteu langganan"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Hentikeun langganan..."
 
@@ -3161,13 +3208,18 @@ msgstr "Kontrol tampilan"
 msgid "View only"
 msgstr "Tingali wungkul"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Pilihan tampilan"
 
 #: src/features/editor/components/design-editor.tsx
 msgid "Views"
 msgstr "Tampilan"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Violet"
+msgstr "Wungu"
 
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Voice recording is not supported in this browser"
@@ -3179,7 +3231,6 @@ msgid "Watch"
 msgstr "Awas"
 
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 msgid "Watched"
 msgstr "Diawas"
 
@@ -3195,6 +3246,11 @@ msgstr "Kami ngirim kode verifikasi ka <0>{0}</0>. Lebetkeun kode di handap pike
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Wednesday"
 msgstr "Rebo"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "White"
+msgstr "Bodas"
 
 #: ../../../lib/web/src/components/calendar/date-header.tsx
 msgid "Year"

@@ -47,6 +47,7 @@ msgstr "(wena)"
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
+#: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "[not set]"
 msgstr "[akusethiwe]"
@@ -61,7 +62,7 @@ msgstr "{0, plural, one {ifayela eli-# lishintshile} other {amafayela angu-# ash
 msgid "{0, plural, one {# result} other {# results}}"
 msgstr "{0, plural, one {Umphumela #} other {Imiphumela #}}"
 
-#. placeholder {0}: displayInfo.count
+#. placeholder {0}: displayInfo.rest
 #. placeholder {0}: selectedIds.length
 #. placeholder {0}: unknownIds.length
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -101,14 +102,18 @@ msgstr "{count, plural, one {#mzu} other {#mzu}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#vk} other {#vk}}"
 
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
+msgstr "{count, plural, one {Kukopishwe ngaphandle kokunamathiselwe okungu-#} other {Kukopishwe ngaphandle kokunamathiselwe okungu-#}}"
+
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
+msgstr "{count, plural, one {Kukhishwe ngaphandle kokunamathiselwe okungu-#} other {Kukhishwe ngaphandle kokunamathiselwe okungu-#}}"
+
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/tooltip.ts
 msgid "{day}, {from} to {to}"
 msgstr "{day}, kusukela ku-{from} kuya ku-{to}"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "{entityLabel} name"
-msgstr "Igama le-{entityLabel}"
 
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
@@ -243,7 +248,7 @@ msgstr "Engeza into ohlwini lokuhlola"
 msgid "Add class"
 msgstr "Engeza iklasi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Engeza ikholomu"
 
@@ -307,18 +312,24 @@ msgstr "Wonke ama-CRM"
 msgid "All day"
 msgstr "Usuku lonke"
 
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Allow anyone to search for {entityLabel}"
-msgstr "Vumela noma ubani ukusesha {entityLabel}"
+#: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to search for CRM"
+msgstr "Vumela noma ngubani ukuthi asesheshe i-CRM"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-msgid "Allow anyone to view and comment on CRM"
-msgstr "Vumela noma ngubani ukuthi abuke i-CRM futhi aphawule ngayo"
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to view CRM"
+msgstr "Vumela noma ngubani ukuthi abuke i-CRM"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Allow sort by"
 msgstr "Vumela ukuhlunga nge"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Amber"
+msgstr "I-amber"
 
 #: ../../../lib/web/src/lib/api-response-interceptors.ts
 msgid "An error occurred"
@@ -351,7 +362,7 @@ msgstr "Konke okubhalisele lo mfudlana kuzoyeka ukukuthola. Ungakopisha i-URL en
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "Uqinisekile ufuna ukususa okuthi \"{0}\"?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "Uqinisekile ufuna ukususa okuthi \"{title}\" kanye {count, plural, one {nento engu-# engaphansi kwakho} other {nezinto ezingu-# ezingaphansi kwakho}}? Lesi senzo asikwazi ukuhlehliswa."
 
@@ -456,10 +467,18 @@ msgstr "Ibhena ibuyekeziwe"
 msgid "Binary file not shown"
 msgstr "Ifayela le-binary alibonisiwe"
 
-#: ../../../lib/web/src/components/member-list.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Black"
+msgstr "Mnyama"
+
 #: ../../../lib/web/src/components/member-list.tsx
 msgid "Block {name}"
 msgstr "Vimbela u-{name}"
+
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Block member"
+msgstr "Vimbela ilungu"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -476,6 +495,11 @@ msgstr "Kuvinjelwe ukuya esixhumanisini esingathembekile"
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Blocks"
 msgstr "Iyavimba"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Blue"
+msgstr "Luhlaza okwesibhakabhaka"
 
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 msgid "Board"
@@ -524,9 +548,9 @@ msgstr "Ingaba ingane ka"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Khansela"
 
@@ -605,7 +629,9 @@ msgstr "Khetha isikhathi"
 msgid "Choose language"
 msgstr "Khetha ulimi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Iklasi"
 
@@ -617,16 +643,13 @@ msgstr "Amaklasi"
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
+#: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 msgid "Clear"
 msgstr "Sula"
-
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Clear all"
-msgstr "Sula konke"
 
 #: ../../../lib/web/src/components/search-input.tsx
 msgid "Clear search"
@@ -643,13 +666,9 @@ msgstr "Vala"
 
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
+#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Close navigation"
 msgstr "Vala ukuzulazula"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Close panel"
-msgstr "Vala iphaneli"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Close panel / cancel"
@@ -754,10 +773,6 @@ msgstr "Okuqukethwe akutholakalanga."
 msgid "Content not modified"
 msgstr "Okuqukethwe akushintshiwe"
 
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Contextual information and details."
-msgstr "Ulwazi nemininingwane yomongo."
-
 #: ../../../lib/web/src/components/responsive-confirm-dialog.tsx
 msgid "Continue"
 msgstr "Qhubeka"
@@ -782,7 +797,7 @@ msgstr "Kukopishiwe"
 #: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
 msgid "Copied to clipboard"
-msgstr "Kukopishelwe kwi-clipboard"
+msgstr "Kukopishelwe ku-clipboard"
 
 #: ../../../lib/web/src/components/calendar/month-grid.tsx
 #: ../../../lib/web/src/components/calendar/month-grid.tsx
@@ -792,25 +807,25 @@ msgstr "Kukopishelwe kwi-clipboard"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Kopisha"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "Kopisha i-CRM"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Kopisha isixhumanisi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "Ikhophi ka-{name}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "I-CRM iyakopishwa..."
 
@@ -818,7 +833,7 @@ msgstr "I-CRM iyakopishwa..."
 msgid "Could not load this document. Please try again later."
 msgstr "Akukwazanga ukulayisha le dokhumenti. Sicela uzame futhi kamuva."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Akukwazekanga ukususa ikhophi engaphelele"
 
@@ -845,10 +860,6 @@ msgstr "Ayikwazanga ukuqinisekisa ngaleyo akhawunti. Sicela uzame futhi."
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "Create"
 msgstr "Dala"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Create {entityLabel}"
-msgstr "Dala {entityLabel}"
 
 #: src/features/crms/components/create-crm-dialog.tsx
 #: src/features/crms/pages/crms-list-page.tsx
@@ -901,7 +912,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "Izenzo ze-CRM"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "I-CRM ikopishiwe"
 
@@ -913,8 +924,8 @@ msgstr "I-CRM idaliwe"
 msgid "CRM deleted"
 msgstr "I-CRM isusiwe"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "Kudingeka igama le-CRM"
 
@@ -939,14 +950,15 @@ msgstr "I-CRM ibuyekeziwe"
 msgid "CRMs"
 msgstr "Ama-CRM"
 
-#: ../../../lib/web/src/components/map-view.tsx
-msgid "Current location"
-msgstr "Indawo yamanje"
-
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 msgid "Custom"
 msgstr "Okuzenzelwe"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Cyan"
+msgstr "Sayani"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Dark"
@@ -1077,9 +1089,9 @@ msgstr "Ukwehla"
 msgid "Description"
 msgstr "Incazelo"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Idizayini"
 
@@ -1088,17 +1100,13 @@ msgstr "Idizayini"
 msgid "Design imported"
 msgstr "Idizayini ingenisiwe"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Idizayini kuphela"
 
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Design, create, edit, comment, and view"
 msgstr "Klama, dala, hlela, phawula, futhi ubuke"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Details Panel"
-msgstr "Iphaneli Yemininingwane"
 
 #: ../../../lib/web/src/components/language-picker.tsx
 #: ../../../lib/web/src/components/timezone-select.tsx
@@ -1133,7 +1141,7 @@ msgstr "Kunqanyuliwe"
 msgid "Dismiss"
 msgstr "Cashisa"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Cashisa isexwayiso sebhodi"
 
@@ -1151,7 +1159,7 @@ msgstr "Ayihambisani nephethini edingekayo"
 msgid "Done"
 msgstr "Kwenziwe"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Chofoza kabili ekholomu ukungeza okuqukethwe"
 
@@ -1170,14 +1178,18 @@ msgstr "Landa kuqala isipele"
 msgid "Download failed"
 msgstr "Ukulanda kuhlulekile"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "Kulandwe i-{filename}"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Donsa amakholomu ukuze uwahlele kabusha"
+
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+msgid "Duplicated by"
+msgstr "Iphindwe ngu"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -1260,7 +1272,7 @@ msgstr "Iphutha"
 msgid "Every minute"
 msgstr "Umzuzu ngamunye"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Konke"
 
@@ -1283,11 +1295,11 @@ msgstr "Nweba konke"
 msgid "Expand sidebar"
 msgstr "Nweba ibha eseceleni"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "Thumela ngaphandle i-CSV"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Khipha idatha"
 
@@ -1307,7 +1319,7 @@ msgstr "Okukhulu kakhulu"
 msgid "Failed to add account"
 msgstr "Kuhlulekile ukungeza i-akhawunti"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Kuhlulekile ukungeza ikholomu"
 
@@ -1318,8 +1330,8 @@ msgstr "Kuhlulekile ukungeza ikholomu"
 msgid "Failed to copy"
 msgstr "Kuhlulekile ukukopisha"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "Kuhlulekile ukukopisha i-CRM"
 
@@ -1335,7 +1347,12 @@ msgstr "Kuhlulekile ukudala i-CRM"
 msgid "Failed to create field"
 msgstr "Kuhlulekile ukudala inkambu"
 
+#: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+msgid "Failed to create item"
+msgstr "Kuhlulekile ukudala into"
+
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/share-menu.tsx
 msgid "Failed to create link"
 msgstr "Kuhlulekile ukudala isixhumanisi"
@@ -1360,7 +1377,7 @@ msgstr "Kuhlulekile ukususa okunanyathiselwe"
 msgid "Failed to delete class"
 msgstr "Kuhlulekile ukususa isigaba"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Kuhlulekile ukususa ikholomu"
 
@@ -1388,7 +1405,7 @@ msgstr "Kuhlulekile ukususa inketho"
 msgid "Failed to delete view"
 msgstr "Kuhlulekile ukususa umbukiso"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Kuhlulekile ukukhipha idatha"
 
@@ -1463,7 +1480,7 @@ msgid "Failed to load video"
 msgstr "Kuhlulekile ukulayisha ividiyo"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Kuhlulekile ukuhambisa"
 
@@ -1471,7 +1488,7 @@ msgstr "Kuhlulekile ukuhambisa"
 msgid "Failed to post comment"
 msgstr "Kuhlulekile ukuthumela ukuphawula"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Kuhlulekile ukuhlela kabusha amakholomu"
 
@@ -1484,7 +1501,7 @@ msgstr "Kuhlulekile ukufunda ifayela"
 msgid "Failed to remove access"
 msgstr "Kuhlulekile ukususa ukufinyelela"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Kuhlulekile ukuqamba kabusha ikholomu"
 
@@ -1526,8 +1543,8 @@ msgstr "Kuhlulekile ukusetha izinga lokufinyelela"
 msgid "Failed to subscribe"
 msgstr "Kuhlulekile ukubhalisa"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Kuhlulekile ukukhansela ukubhalisa"
 
@@ -1635,6 +1652,11 @@ msgstr "Kusukela endikimbeni"
 msgid "Go back"
 msgstr "Buyela"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Green"
+msgstr "Luhlaza"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Group"
 msgstr "Iqembu"
@@ -1647,6 +1669,10 @@ msgstr "Hlanganisa nge"
 #: ../../../lib/web/src/features/access/access-list.tsx
 msgid "Group: {0}"
 msgstr "Iqembu: {0}"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgid "Hex code"
+msgstr "Ikhodi ye-hex"
 
 #: ../../../lib/web/src/components/audit-timeline.tsx
 msgid "History"
@@ -1664,8 +1690,10 @@ msgid "Hot"
 msgstr "Okushisayo"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "I-ID"
 
@@ -1754,6 +1782,10 @@ msgstr "Okukhulu"
 msgid "Layout"
 msgstr "Isakhiwo"
 
+#: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+msgid "Letters, numbers, hyphens, and underscores only"
+msgstr "Izinhlamvu, izinombolo, izihlukanisi namadashi angaphansi kuphela"
+
 #: ../../../lib/web/src/components/post-tags.tsx
 msgid "Letters, numbers, spaces, hyphens, and slashes only"
 msgstr "Izinhlamvu, izinombolo, izikhala, ohayifeni namaslashi kuphela"
@@ -1763,6 +1795,8 @@ msgid "Light"
 msgstr "Okukhanyayo"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Links"
 msgstr "Izixhumanisi"
@@ -1792,7 +1826,7 @@ msgid "Loading item details"
 msgstr "Kulayishwa imininingwane yento"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Kulayishwa..."
 
@@ -1843,6 +1877,7 @@ msgid "Members"
 msgstr "Amalungu"
 
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
+#: ../../../lib/web/src/components/layout/mochi-menu.tsx
 msgid "Menu"
 msgstr "Imenyu"
 
@@ -1878,9 +1913,19 @@ msgstr "UMsombuluko"
 msgid "Month"
 msgstr "Inyanga"
 
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "More actions"
+msgstr "Izinyathelo ezengeziwe"
+
 #: ../../../lib/web/src/components/options-menu.tsx
 msgid "More options"
 msgstr "Eziningi izinketho"
+
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "Move to"
+msgstr "Hambisa ku"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 msgid "Moved"
@@ -1898,17 +1943,18 @@ msgstr "Kuhanjiswa ku-{0}"
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "Igama"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "Igama alikwazi ukuqukatha izinhlamvu ezithi < noma >"
 
@@ -1919,8 +1965,8 @@ msgstr "Kudingeka igama"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "Igama kufanele libe nezinhlamvu ezingu-1000 noma ngaphansi"
 
@@ -1930,8 +1976,8 @@ msgid "Network error"
 msgstr "Iphutha lenethiwekhi"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Okusha"
 
@@ -1940,8 +1986,8 @@ msgctxt "sort order"
 msgid "New"
 msgstr "Okusha kakhulu"
 
-#. placeholder {0}: className.toLowerCase()
-#: src/routes/_authenticated/$crmId/index.tsx
+#. placeholder {0}: String(className)
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "I-{0} entsha"
 
@@ -2012,7 +2058,7 @@ msgstr "Azikho izinhlobo zezinto ezingadalwa okwamanje. Dala izinto zomzali ezid
 msgid "No matching objects"
 msgstr "Azikho izinto ezifanayo"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Azikho izinto zokuthekelisa."
 
@@ -2029,10 +2075,6 @@ msgstr "Azikho izindawo ezitholakele"
 #: ../../../lib/web/src/components/search-entity-page.tsx
 msgid "No results found"
 msgstr "Ayikho imiphumela etholakele"
-
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "No results found."
-msgstr "Imiphumela ayitholakali."
 
 #: ../../../lib/web/src/components/timezone-select.tsx
 msgid "No time zone found."
@@ -2058,6 +2100,7 @@ msgstr "Akukho ukubukwa"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-field-editor.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
@@ -2117,10 +2160,6 @@ msgctxt "item number"
 msgid "Number"
 msgstr "Inombolo"
 
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "On"
-msgstr "Kuvuliwe"
-
 #: ../../../lib/web/src/features/errors/not-found-error.tsx
 msgid "Oops! Page Not Found!"
 msgstr "Yini! Ikhasi Alitholakali!"
@@ -2147,7 +2186,6 @@ msgid "Open menu"
 msgstr "Vula imenyu"
 
 #: ../../../lib/web/src/components/layout/top-bar.tsx
-#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Open navigation"
 msgstr "Vula ukuzulazula"
 
@@ -2155,7 +2193,7 @@ msgstr "Vula ukuzulazula"
 msgid "Open option actions"
 msgstr "Vula izenzo zenketho"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Vula izenzo zekhasi"
 
@@ -2182,6 +2220,11 @@ msgstr "Igama lenketho"
 msgid "Options"
 msgstr "Izinketho"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Orange"
+msgstr "Orenji"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Other"
 msgstr "Okunye"
@@ -2194,7 +2237,7 @@ msgstr "Umnikazi"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Umzali"
 
@@ -2223,7 +2266,12 @@ msgstr "Iphethini (i-regex)"
 msgid "People"
 msgstr "Abantu"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Pink"
+msgstr "Phinki"
+
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "Sicela wengeze amakilasi amaningi noma elilodwa kudizayini ye-CRM."
 
@@ -2281,6 +2329,10 @@ msgid "Processing…"
 msgstr "Iyacutshungulwa…"
 
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
+msgid "Prompt reset to default"
+msgstr "Isikhuthazi sisethwe kabusha kokuzenzakalelayo"
+
+#: ../../../lib/web/src/components/ai-prompts-editor.tsx
 msgid "Prompt saved"
 msgstr "Isikhuthazi silondoloziwe"
 
@@ -2300,7 +2352,7 @@ msgstr "Iphakanyisiwe"
 msgid "Re-link your accounts on this server"
 msgstr "Xhuma kabusha ama-akhawunti akho kule server"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Hlela kabusha amakholomu"
 
@@ -2327,6 +2379,11 @@ msgstr "Ukuqopha kuhlulekile. Sicela uzame futhi."
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Recording produced no audio"
 msgstr "Okuqoshiwe akunamsindo"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Red"
+msgstr "Bomvu"
 
 #: ../../../lib/web/src/components/layout/authenticated-layout.tsx
 msgid "Redirecting to login."
@@ -2365,20 +2422,14 @@ msgstr "Isikhumbuzi"
 
 #: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/attachment-composer.tsx
+#: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/entity/add-field-dialog.tsx
 #: ../../../lib/web/src/features/access/access-list.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
 msgid "Remove"
 msgstr "Khipha"
 
-#. placeholder {0}: filter.label
-#: ../../../lib/web/src/components/filter-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Remove {0} filter"
-msgstr "Susa isihlungi se-{0}"
-
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -2419,6 +2470,10 @@ msgstr "Khipha into"
 msgid "Remove link"
 msgstr "Susa isixhumanisi"
 
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Remove member"
+msgstr "Khipha ilungu"
+
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Removing access..."
 msgstr "Kususwa ukufinyelela..."
@@ -2455,10 +2510,11 @@ msgstr "Iyabuyisela..."
 
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply"
 msgstr "Phendula"
 
-#. placeholder {0}: comment.name || comment.author
+#. placeholder {0}: comment.name
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply to {0}"
 msgstr "Phendula ku-{0}"
@@ -2517,16 +2573,9 @@ msgid "RSS access revoked"
 msgstr "Ukufinyelela kwe-RSS kubuyiselwe"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: ../../../lib/web/src/components/options-menu.tsx
 msgid "RSS feed"
 msgstr "Ifidi ye-RSS"
-
-#: ../../../lib/web/src/components/options-menu.tsx
-msgid "RSS URL copied to clipboard"
-msgstr "I-URL ye-RSS ikopishelwe kubhodi"
-
-#: src/features/crms/components/create-crm-dialog.tsx
-msgid "Sales CRM"
-msgstr "I-Sales CRM"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Saturday"
@@ -2539,7 +2588,7 @@ msgstr "UMgqibelo"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Londoloza"
 
@@ -2550,12 +2599,10 @@ msgstr "Kuyalondolozwa..."
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 #: ../../../lib/web/src/components/header-search.tsx
 #: ../../../lib/web/src/components/inline-entity-search.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/search-entity-page.tsx
-#: ../../../lib/web/src/components/search.tsx
 msgid "Search"
 msgstr "Sesha"
 
@@ -2689,8 +2736,8 @@ msgstr "Kusethwa ukufinyelela..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Izilungiselelo"
 
@@ -2737,6 +2784,11 @@ msgstr "Kuyaphunywa..."
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Single line of text only"
 msgstr "Umugqa owodwa wombhalo kuphela"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Slate"
+msgstr "Mpunga we-slate"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 #: ../../../lib/web/src/lib/preference-utils.ts
@@ -2835,6 +2887,11 @@ msgstr "Ithegi kumele ibe ngezinhlamvu ezingama-50 noma ngaphansi"
 msgid "Tags"
 msgstr "Amathegi"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Teal"
+msgstr "Luhlaza-bhlowu"
+
 #: ../../../lib/web/src/components/calendar/status.ts
 msgctxt "event status"
 msgid "Tentative"
@@ -2870,7 +2927,7 @@ msgstr "Ikhamera isivele isetshenziswa"
 msgid "The camera request was not answered"
 msgstr "Isicelo sekhamera asiphendulwanga"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "Ikhophi ingase ingaphelele. Yihlole ngaphambi kokuthi uyisebenzise."
 
@@ -2916,7 +2973,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Lokhu kuzosusa \"{0}\" unomphela kanye nazo zonke izinto, amazwana, nokunamathiselwe. Lesi senzo asikwazi ukuhlehliswa."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Lokhu kuzosusa \"{0}\" ebhebhini lakho eliseceleni futhi kumise izibuyekezo zale CRM."
 
@@ -2947,13 +3004,6 @@ msgstr "Kuya"
 #: ../../../lib/web/src/components/layout/nav-group.tsx
 msgid "Toggle section"
 msgstr "Vula/vala isigaba"
-
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-msgid "Toggle sidebar"
-msgstr "Shintsha i-sidebar"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Toggle view options"
@@ -2998,10 +3048,6 @@ msgstr "ULwesibili"
 msgid "Type"
 msgstr "Uhlobo"
 
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "Type a command or search"
-msgstr "Thayipha umyalo noma sesha"
-
 #: ../../../lib/web/src/components/game/game-chat-input.tsx
 msgid "Type a message"
 msgstr "Thayipha umyalezo"
@@ -3041,9 +3087,10 @@ msgstr "I-United States"
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
-#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
-#: ../../../lib/web/src/components/tree-row.tsx
+#: ../../../lib/web/src/components/entity/entity-queries.ts
+#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/tree-row.tsx
 #: ../../../lib/web/src/components/tree-table-header.tsx
 #: ../../../lib/web/src/features/accounts/types.ts
@@ -3051,22 +3098,22 @@ msgid "Unknown"
 msgstr "Akwaziwa"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Susa ukubhalisa"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
-msgstr "Susa ukubhalisa kwi-CRM?"
+msgstr "Susa ukubhalisa ku-CRM?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Kususiwe ukubhalisa"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Kuyasuswa ukubhalisa..."
 
@@ -3161,13 +3208,18 @@ msgstr "Buka izilawuli"
 msgid "View only"
 msgstr "Bukela kuphela"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Buka izinketho"
 
 #: src/features/editor/components/design-editor.tsx
 msgid "Views"
 msgstr "Imibukiso"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Violet"
+msgstr "Nsomi"
 
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Voice recording is not supported in this browser"
@@ -3179,7 +3231,6 @@ msgid "Watch"
 msgstr "Buka"
 
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 msgid "Watched"
 msgstr "Kubhekiwe"
 
@@ -3195,6 +3246,11 @@ msgstr "Sithumele ikhodi yokuqinisekisa ku-<0>{0}</0>. Faka ikhodi ngezansi ukuz
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Wednesday"
 msgstr "ULwesithathu"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "White"
+msgstr "Mhlophe"
 
 #: ../../../lib/web/src/components/calendar/date-header.tsx
 msgid "Year"

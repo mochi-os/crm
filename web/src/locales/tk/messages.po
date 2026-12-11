@@ -47,6 +47,7 @@ msgstr "(siz)"
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-board-container.tsx
+#: ../../../lib/web/src/components/entity/entity-board-container.tsx
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "[not set]"
 msgstr "[bellenilmedik]"
@@ -61,7 +62,7 @@ msgstr "{0, plural, one {# faýl üýtgedildi} other {# faýl üýtgedildi}}"
 msgid "{0, plural, one {# result} other {# results}}"
 msgstr "{0, plural, one {# netije} other {# netije}}"
 
-#. placeholder {0}: displayInfo.count
+#. placeholder {0}: displayInfo.rest
 #. placeholder {0}: selectedIds.length
 #. placeholder {0}: unknownIds.length
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -101,14 +102,18 @@ msgstr "{count, plural, one {#min} other {#min}}"
 msgid "{count, plural, one {#w} other {#w}}"
 msgstr "{count, plural, one {#hep} other {#hep}}"
 
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Copied without # attachment} other {Copied without # attachments}}"
+msgstr "{count, plural, one {# goşundysyz nusgalandy} other {# goşundysyz nusgalandy}}"
+
+#: src/features/crms/pages/crm-page.tsx
+msgid "{count, plural, one {Exported without # attachment} other {Exported without # attachments}}"
+msgstr "{count, plural, one {# goşundysyz eksport edildi} other {# goşundysyz eksport edildi}}"
+
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/tooltip.ts
 msgid "{day}, {from} to {to}"
 msgstr "{day}, {from} bilen {to} aralygy"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "{entityLabel} name"
-msgstr "{entityLabel} ady"
 
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
 #: ../../../lib/web/src/components/calendar/time-grid.tsx
@@ -243,7 +248,7 @@ msgstr "Kontrol sanawynyň elementi goşmak"
 msgid "Add class"
 msgstr "Klass goşmak"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Add column"
 msgstr "Sütün goşmak"
 
@@ -307,18 +312,24 @@ msgstr "Ähli CRM-lar"
 msgid "All day"
 msgstr "Bütin gün"
 
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Allow anyone to search for {entityLabel}"
-msgstr "Islendik adama {entityLabel} gözlemäge rugsat ber"
+#: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to search for CRM"
+msgstr "Islendik adamyň CRM gözlemegine rugsat bermek"
 
 #: src/features/crms/components/create-crm-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-msgid "Allow anyone to view and comment on CRM"
-msgstr "Islendik adama CRM-i görmäge we oňa teswir ýazmaga rugsat bermek"
+#: src/features/crms/pages/crm-page.tsx
+msgid "Allow anyone to view CRM"
+msgstr "Islendik adama CRM-i görmäge rugsat bermek"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Allow sort by"
 msgstr "Tertipleşdirmäge rugsat bermek"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Amber"
+msgstr "Kähryba"
 
 #: ../../../lib/web/src/lib/api-response-interceptors.ts
 msgid "An error occurred"
@@ -351,7 +362,7 @@ msgstr "Bu akyma ýazylan ähli zat ony almagy bes eder. Soňra täze URL göç�
 msgid "Are you sure you want to delete \"{0}\"?"
 msgstr "\"{0}\" pozmak isleýändigiňize ynamlymy?"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Are you sure you want to delete \"{title}\" and the {count, plural, one {# item} other {# items}} under it? This action cannot be undone."
 msgstr "\"{title}\" we onuň aşagyndaky {count, plural, one {# elementi} other {# elementi}} pozmak isleýändigiňize ynamlymy? Bu hereket yzyna gaýtarylyp bilinmez."
 
@@ -456,10 +467,18 @@ msgstr "Banner täzelendi"
 msgid "Binary file not shown"
 msgstr "Ikilik faýl görkezilmeýär"
 
-#: ../../../lib/web/src/components/member-list.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Black"
+msgstr "Gara"
+
 #: ../../../lib/web/src/components/member-list.tsx
 msgid "Block {name}"
 msgstr "{name} petiklemek"
+
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Block member"
+msgstr "Agzany petiklemek"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -476,6 +495,11 @@ msgstr "Ynamsyz baglanyşyga geçiş gabsaldy"
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Blocks"
 msgstr "Bloklar"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Blue"
+msgstr "Gök"
 
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
 msgid "Board"
@@ -524,9 +548,9 @@ msgstr "Çaga bolup biler"
 #: ../../../lib/web/src/features/accounts/account-add.tsx
 #: ../../../lib/web/src/features/accounts/account-verify.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Cancel"
 msgstr "Ýatyrmak"
 
@@ -605,7 +629,9 @@ msgstr "Wagty saýlaň"
 msgid "Choose language"
 msgstr "Dil saýlaň"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Class"
 msgstr "Klass"
 
@@ -617,16 +643,13 @@ msgstr "Klaslar"
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
+#: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 #: ../../../lib/web/src/components/travelling-picker.tsx
 msgid "Clear"
 msgstr "Arassalamak"
-
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Clear all"
-msgstr "Hemmesini arassalamak"
 
 #: ../../../lib/web/src/components/search-input.tsx
 msgid "Clear search"
@@ -643,13 +666,9 @@ msgstr "Ýapmak"
 
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
 #: ../../../lib/web/src/components/layout/app-sidebar.tsx
+#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Close navigation"
 msgstr "Nawigasiýany ýapmak"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Close panel"
-msgstr "Paneli ýap"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Close panel / cancel"
@@ -754,10 +773,6 @@ msgstr "Mazmun tapylmady."
 msgid "Content not modified"
 msgstr "Mazmun üýtgemedi"
 
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Contextual information and details."
-msgstr "Kontekstual maglumat we jikme-jiklikler."
-
 #: ../../../lib/web/src/components/responsive-confirm-dialog.tsx
 msgid "Continue"
 msgstr "Dowam etmek"
@@ -792,25 +807,25 @@ msgstr "Aralyk buferine nusgalandy"
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/ui/copy-button.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy"
 msgstr "Nusgalamak"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy CRM"
 msgstr "CRM nusgalamak"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/lib/share-labels.ts
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Copy link"
 msgstr "Baglanyşygy nusgalamak"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copy of {name}"
 msgstr "{name} nusgasy"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Copying CRM..."
 msgstr "CRM nusgalanýar..."
 
@@ -818,7 +833,7 @@ msgstr "CRM nusgalanýar..."
 msgid "Could not load this document. Please try again later."
 msgstr "Bu resminamany ýüklemedi. Soň gaýtadan synanyşyň."
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Could not remove the unfinished copy"
 msgstr "Tamamlanmadyk nusgany aýryp bolmady"
 
@@ -845,10 +860,6 @@ msgstr "Şol hasap bilen barlap bolmady. Täzeden synanyşyň."
 #: ../../../lib/web/src/components/entity/entity-tree-view.tsx
 msgid "Create"
 msgstr "Döretmek"
-
-#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
-msgid "Create {entityLabel}"
-msgstr "{entityLabel} döret"
 
 #: src/features/crms/components/create-crm-dialog.tsx
 #: src/features/crms/pages/crms-list-page.tsx
@@ -901,7 +912,7 @@ msgstr ""
 msgid "CRM actions"
 msgstr "CRM hereketleri"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "CRM copied"
 msgstr "CRM nusgalandy"
 
@@ -913,8 +924,8 @@ msgstr "CRM döredildi"
 msgid "CRM deleted"
 msgstr "CRM pozuldy"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "CRM name is required"
 msgstr "CRM ady hökmandyr"
 
@@ -939,14 +950,15 @@ msgstr "CRM täzelendi"
 msgid "CRMs"
 msgstr "CRM-lar"
 
-#: ../../../lib/web/src/components/map-view.tsx
-msgid "Current location"
-msgstr "Häzirki ýer"
-
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
 #: ../../../lib/web/src/components/colour-picker.tsx
 msgid "Custom"
 msgstr "Hususy"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Cyan"
+msgstr "Açyk gök"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Dark"
@@ -1077,9 +1089,9 @@ msgstr "Kemelýän tertipde"
 msgid "Description"
 msgstr "Düşündiriş"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Design"
 msgstr "Dizaýn"
 
@@ -1088,17 +1100,13 @@ msgstr "Dizaýn"
 msgid "Design imported"
 msgstr "Dizaýn import edildi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Design only"
 msgstr "Diňe dizaýn"
 
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Design, create, edit, comment, and view"
 msgstr "Dizaýn etmek, döretmek, redaktirlemek, teswir ýazmak we görmek"
-
-#: ../../../lib/web/src/components/layout/right-panel.tsx
-msgid "Details Panel"
-msgstr "Jikme-jiklikler paneli"
 
 #: ../../../lib/web/src/components/language-picker.tsx
 #: ../../../lib/web/src/components/timezone-select.tsx
@@ -1133,7 +1141,7 @@ msgstr "Aýryldy"
 msgid "Dismiss"
 msgstr "Goýbermek"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Dismiss board hint"
 msgstr "Tagta maslahatyny goýbermek"
 
@@ -1151,7 +1159,7 @@ msgstr "Talap edilýän nusga gabat gelmeýär"
 msgid "Done"
 msgstr "Taýýar"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Double click on a column to add content"
 msgstr "Mazmun goşmak üçin sütüne iki gezek basyň"
 
@@ -1170,14 +1178,18 @@ msgstr "Ilki ätiýaçlyk nusgasyny ýükläp alyň"
 msgid "Download failed"
 msgstr "Ýükläp almak başartmady"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId/design.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Downloaded {filename}"
 msgstr "{filename} ýüklenildi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Drag columns to re-order them"
 msgstr "Sütünleri täzeden tertiplemek üçin süýräň"
+
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+msgid "Duplicated by"
+msgstr "Gaýtalanan tarapyndan"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
@@ -1260,7 +1272,7 @@ msgstr "Ýalňyşlyk"
 msgid "Every minute"
 msgstr "Her minut"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Everything"
 msgstr "Hemmesi"
 
@@ -1283,11 +1295,11 @@ msgstr "Hemmesini giňelt"
 msgid "Expand sidebar"
 msgstr "Gapdal paneli giňelt"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export CSV"
 msgstr "CSV eksport et"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Export data"
 msgstr "Maglumatlary eksport et"
 
@@ -1307,7 +1319,7 @@ msgstr "Goşmaça uly"
 msgid "Failed to add account"
 msgstr "Hasap goşulmady"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to add column"
 msgstr "Sütün goşup bolmady"
 
@@ -1318,8 +1330,8 @@ msgstr "Sütün goşup bolmady"
 msgid "Failed to copy"
 msgstr "Göçürilmedi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to copy CRM"
 msgstr "CRM nusgalanmady"
 
@@ -1335,7 +1347,12 @@ msgstr "CRM döredilmedi"
 msgid "Failed to create field"
 msgstr "Meýdan döredilmedi"
 
+#: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+msgid "Failed to create item"
+msgstr "Element döredilmedi"
+
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/share-menu.tsx
 #: ../../../lib/web/src/components/share-menu.tsx
 msgid "Failed to create link"
 msgstr "Baglanyşyk döredilmedi"
@@ -1360,7 +1377,7 @@ msgstr "Goşundy pozulmady"
 msgid "Failed to delete class"
 msgstr "Synp pozulmady"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to delete column"
 msgstr "Sütüni pozup bolmady"
 
@@ -1388,7 +1405,7 @@ msgstr "Saýlaw pozulmady"
 msgid "Failed to delete view"
 msgstr "Görnüş pozulmady"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to export data"
 msgstr "Maglumatlary eksport edip bolmady"
 
@@ -1463,7 +1480,7 @@ msgid "Failed to load video"
 msgstr "Wideo ýüklenip bilinmedi"
 
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to move"
 msgstr "Göçürmek başartmady"
 
@@ -1471,7 +1488,7 @@ msgstr "Göçürmek başartmady"
 msgid "Failed to post comment"
 msgstr "Teswir ýerleşdirilmedi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to re-order columns"
 msgstr "Sütünleriň tertibini üýtgedip bolmady"
 
@@ -1484,7 +1501,7 @@ msgstr "Faýl okalmady"
 msgid "Failed to remove access"
 msgstr "Rugsat aýrylmady"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Failed to rename column"
 msgstr "Sütüniň adyny üýtgedip bolmady"
 
@@ -1526,8 +1543,8 @@ msgstr "Rugsat derejesi düzülmedi"
 msgid "Failed to subscribe"
 msgstr "Abuna bolunmady"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Failed to unsubscribe"
 msgstr "Abunalyk ýatyrylmady"
 
@@ -1635,6 +1652,11 @@ msgstr "Temadan"
 msgid "Go back"
 msgstr "Yza"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Green"
+msgstr "Ýaşyl"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Group"
 msgstr "Topar"
@@ -1647,6 +1669,10 @@ msgstr "Boýunça topla"
 #: ../../../lib/web/src/features/access/access-list.tsx
 msgid "Group: {0}"
 msgstr "Topar: {0}"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgid "Hex code"
+msgstr "On altylyk kod"
 
 #: ../../../lib/web/src/components/audit-timeline.tsx
 msgid "History"
@@ -1664,8 +1690,10 @@ msgid "Hot"
 msgstr "Gyzgyn"
 
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-tree-view.tsx
+#: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "ID"
 msgstr "ID"
 
@@ -1754,6 +1782,10 @@ msgstr "Uly"
 msgid "Layout"
 msgstr "Ýerleşiş"
 
+#: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
+msgid "Letters, numbers, hyphens, and underscores only"
+msgstr "Diňe harplar, sanlar, defisler we aşaky çyzyklar"
+
 #: ../../../lib/web/src/components/post-tags.tsx
 msgid "Letters, numbers, spaces, hyphens, and slashes only"
 msgstr "Diňe harplar, sanlar, boşluklar, defisler we kese çyzyklar"
@@ -1763,6 +1795,8 @@ msgid "Light"
 msgstr "Açyk"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
+#: ../../../lib/web/src/components/entity/entity-object-links.tsx
 #: ../../../lib/web/src/components/entity/entity-object-links.tsx
 msgid "Links"
 msgstr "Baglanyşyklar"
@@ -1792,7 +1826,7 @@ msgid "Loading item details"
 msgstr "Element jikme-jiklikleri ýüklenýär"
 
 #: ../../../lib/web/src/features/document/document-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Loading..."
 msgstr "Ýüklenýär..."
 
@@ -1843,6 +1877,7 @@ msgid "Members"
 msgstr "Agzalar"
 
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
+#: ../../../lib/web/src/components/layout/mochi-menu.tsx
 msgid "Menu"
 msgstr "Menýu"
 
@@ -1878,9 +1913,19 @@ msgstr "Duşenbe"
 msgid "Month"
 msgstr "Aý"
 
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "More actions"
+msgstr "Has köp hereket"
+
 #: ../../../lib/web/src/components/options-menu.tsx
 msgid "More options"
 msgstr "Goşmaça opsiýalar"
+
+#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/tree-row.tsx
+msgid "Move to"
+msgstr "Göçür"
 
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 msgid "Moved"
@@ -1898,17 +1943,18 @@ msgstr "{0} senesine geçirilýär"
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-view-sheet.tsx
+#: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/editor/components/edit-dialogs.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name"
 msgstr "At"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name cannot contain < or > characters"
 msgstr "At < ýa-da > nyşanlaryny saklap bilmez"
 
@@ -1919,8 +1965,8 @@ msgstr "At hökmandyr"
 
 #: ../../../lib/web/src/components/ui/create-entity-dialog.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Name must be 1000 characters or less"
 msgstr "At 1000 nyşandan az bolmaly"
 
@@ -1930,8 +1976,8 @@ msgid "Network error"
 msgstr "Tor ýalňyşlygy"
 
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "New"
 msgstr "Täze"
 
@@ -1940,8 +1986,8 @@ msgctxt "sort order"
 msgid "New"
 msgstr "Iň täze"
 
-#. placeholder {0}: className.toLowerCase()
-#: src/routes/_authenticated/$crmId/index.tsx
+#. placeholder {0}: String(className)
+#: src/features/crms/pages/crm-page.tsx
 msgid "New {0}"
 msgstr "Täze {0}"
 
@@ -2012,7 +2058,7 @@ msgstr "Heniz hiç bir element görnüşi döredilip bilinmez. Ilki bilen zerur 
 msgid "No matching objects"
 msgstr "Gabat gelýän obýektler ýok"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "No objects to export."
 msgstr "Eksport etmek üçin obýektler ýok."
 
@@ -2029,10 +2075,6 @@ msgstr "Ýerler tapylmady"
 #: ../../../lib/web/src/components/search-entity-page.tsx
 msgid "No results found"
 msgstr "Netije tapylmady"
-
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "No results found."
-msgstr "Netijeler tapylmady."
 
 #: ../../../lib/web/src/components/timezone-select.tsx
 msgid "No time zone found."
@@ -2058,6 +2100,7 @@ msgstr "Görnüşler ýok"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
+#: ../../../lib/web/src/components/entity/entity-field-editor.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
@@ -2117,10 +2160,6 @@ msgctxt "item number"
 msgid "Number"
 msgstr "Belgi"
 
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "On"
-msgstr "Açyk"
-
 #: ../../../lib/web/src/features/errors/not-found-error.tsx
 msgid "Oops! Page Not Found!"
 msgstr "Eý dostum! Sahypa tapylmady!"
@@ -2147,7 +2186,6 @@ msgid "Open menu"
 msgstr "Menýuny aç"
 
 #: ../../../lib/web/src/components/layout/top-bar.tsx
-#: ../../../lib/web/src/components/layout/top-bar.tsx
 msgid "Open navigation"
 msgstr "Nawigasiýany aç"
 
@@ -2155,7 +2193,7 @@ msgstr "Nawigasiýany aç"
 msgid "Open option actions"
 msgstr "Wariant hereketlerini aç"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Open page actions"
 msgstr "Sahypa hereketlerini aç"
 
@@ -2182,6 +2220,11 @@ msgstr "Wariantyň ady"
 msgid "Options"
 msgstr "Wariantlar"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Orange"
+msgstr "Mämişi"
+
 #: ../../../lib/web/src/features/access/access-dialog.tsx
 msgid "Other"
 msgstr "Beýleki"
@@ -2194,7 +2237,7 @@ msgstr "Eýesi"
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
 #: ../../../lib/web/src/components/entity/entity-object-detail-panel.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Parent"
 msgstr "Ene-ata"
 
@@ -2223,7 +2266,12 @@ msgstr "Nusga (regex)"
 msgid "People"
 msgstr "Adamlar"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Pink"
+msgstr "Gülgüne"
+
+#: src/features/crms/pages/crm-page.tsx
 msgid "Please add one or more classes to the CRM design."
 msgstr "CRM dizaýnyna bir ýa-da has köp klas goşuň."
 
@@ -2281,6 +2329,10 @@ msgid "Processing…"
 msgstr "Işlenýär…"
 
 #: ../../../lib/web/src/components/ai-prompts-editor.tsx
+msgid "Prompt reset to default"
+msgstr "Soraw deslapky baha gaýtaryldy"
+
+#: ../../../lib/web/src/components/ai-prompts-editor.tsx
 msgid "Prompt saved"
 msgstr "Soraw saklandy"
 
@@ -2300,7 +2352,7 @@ msgstr "Galdyrylan"
 msgid "Re-link your accounts on this server"
 msgstr "Bu serwerde hasaplaryňyzy täzeden baglanyşdyryň"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Re-order columns"
 msgstr "Sütünleri täzeden tertiplemek"
 
@@ -2327,6 +2379,11 @@ msgstr "Ýazgy şowsuz boldy. Gaýtadan synanyşyň."
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Recording produced no audio"
 msgstr "Ýazgyda ses ýok"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Red"
+msgstr "Gyzyl"
 
 #: ../../../lib/web/src/components/layout/authenticated-layout.tsx
 msgid "Redirecting to login."
@@ -2365,20 +2422,14 @@ msgstr "Ýatladyş"
 
 #: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/attachment-composer.tsx
+#: ../../../lib/web/src/components/attachment-composer.tsx
 #: ../../../lib/web/src/components/entity/add-field-dialog.tsx
 #: ../../../lib/web/src/features/access/access-list.tsx
 #: src/features/crms/components/create-crm-dialog.tsx
 msgid "Remove"
 msgstr "Aýyr"
 
-#. placeholder {0}: filter.label
-#: ../../../lib/web/src/components/filter-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
-msgid "Remove {0} filter"
-msgstr "{0} süzgüjini aýyr"
-
 #: ../../../lib/web/src/components/entity/entity-create-object-dialog.tsx
-#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
@@ -2419,6 +2470,10 @@ msgstr "Elementi aýyr"
 msgid "Remove link"
 msgstr "Baglanyşygy aýyr"
 
+#: ../../../lib/web/src/components/member-list.tsx
+msgid "Remove member"
+msgstr "Agzany aýyr"
+
 #: src/routes/_authenticated/$crmId_.settings.tsx
 msgid "Removing access..."
 msgstr "Elýeterlilik aýrylýar..."
@@ -2455,10 +2510,11 @@ msgstr "Çalşylýar..."
 
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply"
 msgstr "Jogap"
 
-#. placeholder {0}: comment.name || comment.author
+#. placeholder {0}: comment.name
 #: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 msgid "Reply to {0}"
 msgstr "{0} jogap ber"
@@ -2517,16 +2573,9 @@ msgid "RSS access revoked"
 msgstr "RSS elýeterliligi yzyna alyndy"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: ../../../lib/web/src/components/options-menu.tsx
 msgid "RSS feed"
 msgstr "RSS akymy"
-
-#: ../../../lib/web/src/components/options-menu.tsx
-msgid "RSS URL copied to clipboard"
-msgstr "RSS URL bufer ýadyna göçürildi"
-
-#: src/features/crms/components/create-crm-dialog.tsx
-msgid "Sales CRM"
-msgstr "Satuw CRM"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Saturday"
@@ -2539,7 +2588,7 @@ msgstr "Şenbe"
 #: ../../../lib/web/src/components/entity/entity-option-dialog.tsx
 #: ../../../lib/web/src/components/ui/editable-field-row.tsx
 #: ../../../lib/web/src/components/ui/secret-field.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Save"
 msgstr "Saklamak"
 
@@ -2550,12 +2599,10 @@ msgstr "Saklanýar..."
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 #: ../../../lib/web/src/components/header-search.tsx
 #: ../../../lib/web/src/components/inline-entity-search.tsx
 #: ../../../lib/web/src/components/person-picker.tsx
 #: ../../../lib/web/src/components/search-entity-page.tsx
-#: ../../../lib/web/src/components/search.tsx
 msgid "Search"
 msgstr "Gözle"
 
@@ -2689,8 +2736,8 @@ msgstr "Elýeterlilik bellenilýär..."
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/layout/mochi-menu.tsx
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/routes/_authenticated/$crmId_.settings.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Settings"
 msgstr "Sazlamalar"
 
@@ -2737,6 +2784,11 @@ msgstr "Çykylýar..."
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
 msgid "Single line of text only"
 msgstr "Diňe bir setir tekst"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Slate"
+msgstr "Şifer çal"
 
 #: ../../../lib/web/src/lib/preference-utils.ts
 #: ../../../lib/web/src/lib/preference-utils.ts
@@ -2835,6 +2887,11 @@ msgstr "Bellik iň köp 50 harp bolmaly"
 msgid "Tags"
 msgstr "Bellikler"
 
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Teal"
+msgstr "Gök-ýaşyl"
+
 #: ../../../lib/web/src/components/calendar/status.ts
 msgctxt "event status"
 msgid "Tentative"
@@ -2870,7 +2927,7 @@ msgstr "Kamera eýýäm ulanylýar"
 msgid "The camera request was not answered"
 msgstr "Kamera haýyşyna jogap berilmedi"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "The copy may be incomplete. Check it before you use it."
 msgstr "Nusga doly bolmazlygy mümkin. Ulanmazdan öň ony barlaň."
 
@@ -2916,7 +2973,7 @@ msgid "This will permanently delete \"{0}\" and all its objects, comments, and a
 msgstr "Bu \"{0}\" we ähli obýektlerini, teswirlerini we goşundylaryny hemişelik pozar. Bu hereketi yza gaýtaryp bolmaz."
 
 #. placeholder {0}: crm.crm.name
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "This will remove \"{0}\" from your sidebar and stop updates for this CRM."
 msgstr "Bu \"{0}\" gapdal paneliňden aýrar we bu CRM üçin täzelikleri togtadar."
 
@@ -2947,13 +3004,6 @@ msgstr "Nirä"
 #: ../../../lib/web/src/components/layout/nav-group.tsx
 msgid "Toggle section"
 msgstr "Bölümi açyp/ýap"
-
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-#: ../../../lib/web/src/components/ui/sidebar.tsx
-msgid "Toggle sidebar"
-msgstr "Gapdal paneli çalşyr"
 
 #: ../../../lib/web/src/components/entity/keyboard-shortcuts-help.tsx
 msgid "Toggle view options"
@@ -2998,10 +3048,6 @@ msgstr "Sişenbe"
 msgid "Type"
 msgstr "Görnüş"
 
-#: ../../../lib/web/src/components/command-menu.tsx
-msgid "Type a command or search"
-msgstr "Buýruk ýa-da gözleg ýaz"
-
 #: ../../../lib/web/src/components/game/game-chat-input.tsx
 msgid "Type a message"
 msgstr "Habar ýaz"
@@ -3041,9 +3087,10 @@ msgstr "Birleşen Ştatlar"
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
 #: ../../../lib/web/src/components/entity/entity-activity-list.tsx
-#: ../../../lib/web/src/components/entity/entity-board-card.tsx
+#: ../../../lib/web/src/components/entity/entity-comment-thread.tsx
 #: ../../../lib/web/src/components/entity/entity-field-dialog.tsx
-#: ../../../lib/web/src/components/tree-row.tsx
+#: ../../../lib/web/src/components/entity/entity-queries.ts
+#: ../../../lib/web/src/components/member-list.tsx
 #: ../../../lib/web/src/components/tree-row.tsx
 #: ../../../lib/web/src/components/tree-table-header.tsx
 #: ../../../lib/web/src/features/accounts/types.ts
@@ -3051,22 +3098,22 @@ msgid "Unknown"
 msgstr "Näbelli"
 
 #: ../../../lib/web/src/components/options-menu.tsx
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribe"
 msgstr "Abunadan çyk"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "Unsubscribe from CRM?"
 msgstr "CRM-den abuna ýazylyşygy ýatyrylsynmy?"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribed"
 msgstr "Abuna ýazylyşygy ýatyryldy"
 
+#: src/features/crms/pages/crm-page.tsx
 #: src/features/crms/pages/crms-list-page.tsx
-#: src/routes/_authenticated/$crmId/index.tsx
 msgid "Unsubscribing..."
 msgstr "Abuna ýazylyşygy ýatyrylýar..."
 
@@ -3161,13 +3208,18 @@ msgstr "Görnüş dolandyryşlary"
 msgid "View only"
 msgstr "Diňe görkez"
 
-#: src/routes/_authenticated/$crmId/index.tsx
+#: src/features/crms/pages/crm-page.tsx
 msgid "View options"
 msgstr "Görnüş saýlawlary"
 
 #: src/features/editor/components/design-editor.tsx
 msgid "Views"
 msgstr "Görnüşler"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "Violet"
+msgstr "Benewşe"
 
 #: ../../../lib/web/src/lib/shell-errors.ts
 msgid "Voice recording is not supported in this browser"
@@ -3179,7 +3231,6 @@ msgid "Watch"
 msgstr "Synla"
 
 #: ../../../lib/web/src/components/entity/entity-view-options-bar.tsx
-#: ../../../lib/web/src/components/filter-bar.tsx
 msgid "Watched"
 msgstr "Synlandy"
 
@@ -3195,6 +3246,11 @@ msgstr "Biz <0>{0}</0> salgysyna tassyklaýyş kody iberdik. E-poçta salgyňyzy
 #: ../../../lib/web/src/lib/preference-utils.ts
 msgid "Wednesday"
 msgstr "Çarşenbe"
+
+#: ../../../lib/web/src/components/colour-picker.tsx
+msgctxt "colour"
+msgid "White"
+msgstr "Ak"
 
 #: ../../../lib/web/src/components/calendar/date-header.tsx
 msgid "Year"

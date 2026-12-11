@@ -5,7 +5,7 @@
 // Mochi Application Interface Exception - see license.txt and license-exception.md.
 
 {
-	"version": "2.130",
+	"version": "2.134",
 	"label": "app.name",
 	"classes": ["crm"],
 	"paths": ["crm"],
@@ -13,10 +13,10 @@
 
 	"architecture": {"engine": "starlark", "version": 4},
 	"execute": ["lib/attachments.star", "lib/assets.star", "lib/recommendations.star", "crm.star"],
-	"require": {"version": {"minimum": "2.0.19"}},
+	"require": {"version": {"minimum": "2.0.26"}},
 
 	"database": {
-		"schema": 11,
+		"schema": 17,
 		"file": "crm.db",
 		"create": {"function": "database_create"},
 		"upgrade": {"function": "database_upgrade"},
@@ -52,7 +52,6 @@
 		":crm/-/information": {"function": "action_crm_get", "read": true},
 		":crm/-/update": {"function": "action_crm_update"},
 		":crm/-/delete": {"function": "action_crm_delete"},
-		":crm/-/resync": {"function": "action_crm_resync"},
 		":crm/-/people": {"function": "action_people_list", "read": true},
 		":crm/-/access": {"function": "action_access_list", "read": true},
 		":crm/-/access/set": {"function": "action_access_set"},
@@ -65,7 +64,6 @@
 		":crm/-/objects/:object/delete": {"function": "action_object_delete"},
 		":crm/-/objects/:object/move": {"function": "action_object_move"},
 
-		":crm/-/objects/:object/values": {"function": "action_values_set"},
 		":crm/-/objects/:object/values/:field": {"function": "action_value_set"},
 
 		":crm/-/objects/:object/links": {"function": "action_link_list", "read": true},
@@ -98,31 +96,26 @@
 		":crm/-/design/export": {"function": "action_design_export", "read": true},
 		":crm/-/design/import": {"function": "action_design_import"},
 
-		":crm/-/data/export": {"function": "action_data_export", "read": true},
+		":crm/-/data/export": {"function": "action_data_export", "read": true}, // asset-ok: a download the client fetches with its app token
 		":crm/-/data/export/warm": {"function": "action_data_export_warm"},
 		":crm/-/data/import": {"function": "action_data_import"},
 
-		":crm/-/views": {"function": "action_view_list", "read": true},
 		":crm/-/views/create": {"function": "action_view_create"},
 		":crm/-/views/reorder": {"function": "action_view_reorder"},
 		":crm/-/views/:view/update": {"function": "action_view_update"},
 		":crm/-/views/:view/delete": {"function": "action_view_delete"},
 
-		":crm/-/classes": {"function": "action_class_list", "read": true},
 		":crm/-/classes/create": {"function": "action_class_create"},
 		":crm/-/classes/:class/update": {"function": "action_class_update"},
 		":crm/-/classes/:class/delete": {"function": "action_class_delete"},
 
-		":crm/-/classes/:class/hierarchy": {"function": "action_hierarchy_get", "read": true},
 		":crm/-/classes/:class/hierarchy/set": {"function": "action_hierarchy_set"},
 
-		":crm/-/classes/:class/fields": {"function": "action_field_list", "read": true},
 		":crm/-/classes/:class/fields/create": {"function": "action_field_create"},
 		":crm/-/classes/:class/fields/reorder": {"function": "action_field_reorder"},
 		":crm/-/classes/:class/fields/:field/update": {"function": "action_field_update"},
 		":crm/-/classes/:class/fields/:field/delete": {"function": "action_field_delete"},
 
-		":crm/-/classes/:class/fields/:field/options": {"function": "action_option_list", "read": true},
 		":crm/-/classes/:class/fields/:field/options/create": {"function": "action_option_create"},
 		":crm/-/classes/:class/fields/:field/options/reorder": {"function": "action_option_reorder"},
 		":crm/-/classes/:class/fields/:field/options/:option/update": {"function": "action_option_update"},
@@ -146,6 +139,9 @@
 		"deleted": {"function": "event_deleted"},
 		"access/revoke": {"function": "event_access_revoke"},
 		"sync/batch": {"function": "event_sync_batch"},
+		"design/replace": {"function": "event_design_replace"},
+		"member/add": {"function": "event_member_add"},
+		"member/remove": {"function": "event_member_remove"},
 
 		"crm/update": {"function": "event_crm_update"},
 		"object/create": {"function": "event_object_create"},
@@ -156,7 +152,6 @@
 		"activity/log": {"function": "event_activity_log"},
 		"attachment/fetch": {"function": "event_attachment_fetch"},
 		"attachment/push": {"function": "event_attachment_push"},
-		"attachment/submit": {"function": "event_attachment_submit"},
 		"attachment/add": {"function": "event_attachment_add"},
 		"attachment/remove": {"function": "event_attachment_remove"},
 		"comment/submit": {"function": "event_comment_submit"},

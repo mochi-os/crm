@@ -4,29 +4,83 @@
 # This file is part of Mochi, licensed under the GNU AGPL v3 with the
 # Mochi Application Interface Exception - see license.txt and license-exception.md.
 
-# Ceiling on an imported manifest, checked against the declared entry size
-# before reading: far above any real export, low enough to refuse a
-# decompression bomb.
-IMPORT_MAXIMUM = 100000000
+# Ceiling on an imported manifest or a whole format 2 file, checked against the
+# size on disk or the archive's declared entry size before reading: far above
+# any real export, low enough to refuse a decompression bomb. Core's
+# mochi.archive.read refuses an entry past 64 MiB (archive_read_maximum) by
+# aborting the handler, so the bound is that figure and no higher. Shared with
+# the projects app.
+IMPORT_MAXIMUM = 67108864
 
 
-# Derive a structural id from a name. The id is a database key, a URL segment
-# and, for fields, an element of the comma-separated views.fields list, so only
-# letters, digits, underscore and hyphen survive; runs of anything else fold to
-# one underscore. "" when nothing usable remains.
+# The most characters a class, field, option or view id holds.
+STRUCTURAL_LENGTH = 100
+
+# structural_character(character) -> whether one character may stand in a
+# structural id: a letter or a mark of any script, a decimal digit, "_" or "-".
+# The web client's isStructuralId holds the same rule.
+def structural_character(character):
+	if character.isalnum() or character == "_" or character == "-":
+		return True
+	return mochi.text.valid(character, "^\\p{M}$")
+
+# structural_id(name) -> string: the readable id a class, field, option or view
+# takes from its name: the name lower-cased, its structural characters kept and
+# each run of others one "_", with no "_" at either end, at most
+# STRUCTURAL_LENGTH characters. The id is a database key, a URL segment and,
+# for fields, an element of the comma-separated views.fields list. Walked by
+# character, not byte: a byte of a letter outside ASCII is no letter. May be
+# "": callers refuse that, since a row with id "" can never be deleted - every
+# delete handler guards on a truthy id.
 def structural_id(name):
-    out = ""
-    for ch in name.strip().lower().elems():
-        if ch.isalpha() or ch.isdigit() or ch == "_" or ch == "-":
-            out += ch
-        else:
-            out += "_"
-    while out.find("__") >= 0:
-        out = out.replace("__", "_")
-    # May be "": every character folded to "_" and stripped. Callers must
-    # reject that - a row with id="" can never be deleted, because every
-    # delete handler guards on a truthy id.
-    return out.strip("_")
+	out = []
+	for character in name.strip().lower().codepoints():
+		if not structural_character(character):
+			character = "_"
+		if character == "_" and out and out[-1] == "_":
+			continue
+		out.append(character)
+	value = "".join(out).strip("_")
+	return "".join(list(value.codepoints())[:STRUCTURAL_LENGTH]).strip("_")
+
+# structural_valid(value) -> whether value may stand as a structural id: one to
+# STRUCTURAL_LENGTH structural characters, lower-cased. A renamed field's id and
+# an imported design's ids meet it.
+def structural_valid(value):
+	if type(value) != "string" or not value or value != value.lower():
+		return False
+	characters = list(value.codepoints())
+	if len(characters) > STRUCTURAL_LENGTH:
+		return False
+	for character in characters:
+		if not structural_character(character):
+			return False
+	return True
+
+# structural_unique(base, taken) -> base, or base with the first numeric suffix
+# ("_2", "_3" and on) taken(id) answers False for: two names that fold to one
+# id each get their own. "" if none is free.
+def structural_unique(base, taken):
+	if not taken(base):
+		return base
+	characters = list(base.codepoints())
+	for number in range(2, 10000):
+		suffix = "_" + str(number)
+		candidate = "".join(characters[:STRUCTURAL_LENGTH - len(suffix)]) + suffix
+		if not taken(candidate):
+			return candidate
+	return ""
+
+# name_held(rows, name) -> whether one of rows (each with a "name") is called
+# name, ignoring case and the spaces around it: a second class, field, option
+# or view of one name is refused, where two names that only fold to one id are
+# both kept (structural_unique).
+def name_held(rows, name):
+	wanted = name.strip().lower()
+	for row in rows or []:
+		if (row["name"] or "").strip().lower() == wanted:
+			return True
+	return False
 
 
 # decimal(value) -> bool: non-empty ASCII decimal string. Not .isdigit(), which
@@ -45,6 +99,31 @@ def remote_dict(response):
 	with a list or a string gives a value with no .get - and subscripting it
 	aborts the handler part-done. Callers keep their existing falsy tests."""
 	return response if type(response) == "dict" else None
+
+# A peer's value reduced to the type the column it lands in holds, before it is
+# bound. A list or tuple bound as one parameter is spread over the placeholders
+# after it, and a value of the wrong type aborts the handler that indexes or
+# splits it, so each field of what an owner sends is reduced on the way in.
+
+# text(value, default="") -> value when it is a string, else default.
+def text(value, default=""):
+	return value if type(value) == "string" else default
+
+# number(value, default=0) -> value as a whole number: an integer, or a float
+# with no fraction (JSON numbers can arrive as either), within what a column
+# binds; else default.
+def number(value, default=0):
+	if type(value) == "float":
+		if value != value or value <= -1000000000000000 or value >= 1000000000000000 or value != int(value):
+			return default
+		return int(value)
+	if type(value) == "int" and value > -1000000000000000 and value < 1000000000000000:
+		return value
+	return default
+
+# record(value) -> value when it is a dict, else an empty one.
+def record(value):
+	return value if type(value) == "dict" else {}
 
 # access_ask asks the owner of a subscribed CRM what this user may do there,
 # and keeps the answer in crms.access. Answers (level, response): the level,
@@ -88,39 +167,121 @@ def schedule_access(e):
 	if fingerprint:
 		mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
 
-# remote_status is the status a far end's refusal is answered with here: its
-# own code when that is an error status, else [code]. A 401 becomes 502: to
-# every client of this server 401 means the caller's own session has ended,
-# and a peer's answer says nothing about that session.
-def remote_status(response, code=502):
-	status = response.get("code", code)
+# The statuses a far end's refusal may be answered with here. Any other is
+# answered as 502: to every client of this server 401 means the caller's own
+# session has ended and 407 the proxy's, and a peer's answer says nothing about
+# either, nor may it pass as a success.
+REMOTE_STATUSES = (400, 403, 404, 409, 502)
+
+# remote_answer(response, code=502) -> (status, key, args): what a far end's
+# refusal is answered with here, from a fixed set: its status where
+# REMOTE_STATUSES holds it, else 502; code where it names none (502 where code
+# is not in the set); its label key
+# only where it names one of this app's errors, else errors.remote, so a peer's
+# own text never reaches a toast; and its arguments only where they are a dict
+# of strings and numbers, anything else in it dropped, since one of another
+# shape would end the action in a.error.label.
+def remote_answer(response, code=502):
+	response = response if type(response) == "dict" else {}
+	status = response.get("code")
 	if type(status) == "float":
 		status = int(status)
-	if type(status) != "int" or status < 400 or status > 599:
-		return code
-	if status == 401:
-		return 502
-	return status
+	if status == None:
+		status = code if code in REMOTE_STATUSES else 502
+	elif type(status) != "int" or status not in REMOTE_STATUSES:
+		status = 502
+	key = response.get("error")
+	if type(key) != "string" or not key.startswith("errors.") or mochi.app.label(key) == key:
+		key = "errors.remote"
+	args = {}
+	given = response.get("args")
+	if type(given) == "dict":
+		for name, value in given.items():
+			if type(name) == "string" and type(value) in ("string", "int", "float"):
+				args[name] = value
+	return status, key, args
 
-# remote_error surfaces a failed mochi.remote.request: core-authored
-# transport failures (marked "transport") become a translated generic
-# error with the detail kept in the server log; far-end app answers
-# pass through with their label, under remote_status.
-def remote_error(a, response, code=502):
-	# response is None when remote_dict refused the far end's shape; that is a
-	# transport-class failure as far as the caller is concerned.
+# remote_status(response, code=502) -> the status a far end's refusal is
+# answered with here (remote_answer).
+def remote_status(response, code=502):
+	return remote_answer(response, code)[0]
+
+# remote_refusal(response, code=502) -> {"error", "code", "args"}: a failed
+# mochi.remote.request as this app refuses it. A core-authored transport failure
+# (marked "transport") is the generic errors.remote, its detail kept in the
+# server log, and so is no answer at all: remote_dict gives None for a far end
+# answering in the wrong shape. A far-end app's answer is mapped by
+# remote_answer.
+def remote_refusal(response, code=502):
 	if not response:
-		a.error.label(code, "errors.remote")
-		return
+		return {"error": "errors.remote", "code": code, "args": {}}
 	if response.get("transport"):
 		mochi.log.info("Remote transport error: %s", response.get("error", ""))
-		a.error.label(remote_status(response, code), "errors.remote")
-	else:
-		# The remote sends a stable label key; localise it in the caller's language.
-		a.error.label(remote_status(response, code), response.get("error", "errors.remote"))
+		return {"error": "errors.remote", "code": remote_status(response, code), "args": {}}
+	status, key, args = remote_answer(response, code)
+	return {"error": key, "code": status, "args": args}
 
-def notify(topic, object="", title="", body="", url="", event_id=""):
-	mochi.service.call("notifications", "send", topic, object, title, body, url, mochi.app.label("notifications.topic." + topic.replace("/", ".")), "", "", None, event_id)
+# remote_error(a, response, code=502): answer the action with a failed
+# mochi.remote.request (remote_refusal).
+def remote_error(a, response, code=502):
+	respond(a, remote_refusal(response, code))
+
+# crm_metadata(name, description) -> (name, description), or None where a
+# remote CRM's owner sent a pair this server will not show: a name that is not
+# one a name shown to others may be (mochi.text.valid "display"), or a
+# description that is not text within the 10,000 characters the owner's own
+# update allows. A refused pair leaves the stored row as it is.
+def crm_metadata(name, description):
+	if type(name) != "string" or not mochi.text.valid(name, "display"):
+		return None
+	if description == None:
+		description = ""
+	if type(description) != "string" or check_length(description, 10000):
+		return None
+	return name, description
+
+# remote_request(entity, event, content, peer=None) -> the answer of a
+# mochi.remote.request to another server's crm service, or None where it is not
+# a dict (remote_dict): a hostile or buggy peer answering with a list or a
+# string would otherwise end the handler at its first .get.
+def remote_request(entity, event, content, peer=None):
+	return remote_dict(mochi.remote.request(entity, "crm", event, content, peer))
+
+# notify(topic, object, title, body, url, event_id, name) raises a notification
+# for this user about object, the item it concerns: opening the item clears it
+# (action_object_get) and purging its CRM deletes it (notifications_forget),
+# each by that key. name, the CRM's name, is what the notification settings
+# call the topic.
+def notify(topic, object="", title="", body="", url="", event_id="", name=""):
+	mochi.service.call("notifications", "send", topic, object, title, body, url, mochi.app.label("notifications.topic." + topic.replace("/", ".")), name, "", None, event_id)
+
+# notifications_forget(ids): delete the notifications this user holds about
+# each item of ids, which is gone, and the topic rows their sends made, which
+# name it in the notification settings. Only an item a topic row names was ever
+# notified, so one listing of this app's topics finds them rather than a call
+# per item of a large CRM.
+def notifications_forget(ids):
+	wanted = {id: True for id in ids if id}
+	if not wanted:
+		return
+	rows = [row for row in (mochi.service.call("notifications", "topics") or []) if type(row) == "dict" and row.get("object") in wanted]
+	deleted = {}
+	for row in rows:
+		mochi.service.call("notifications", "topic/remove", row.get("topic", ""), row.get("object", ""))
+		if row.get("object") not in deleted:
+			deleted[row.get("object")] = True
+			mochi.service.call("notifications", "delete/object", row.get("object", ""))
+
+# object_url(crm_id, object_id="") -> the address of an item of a CRM, of the
+# CRM where no item is named, or of the app where the CRM has no fingerprint.
+# The path the app is served on is its manifest's and the user's
+# (mochi.app.url), not a literal.
+def object_url(crm_id, object_id=""):
+	prefix = "/" + mochi.app.url()
+	fp = mochi.entity.fingerprint(crm_id)
+	if not fp:
+		return prefix
+	return prefix + "/" + fp + ("/" + object_id if object_id else "")
 
 # Helper to create P2P message headers
 def p2p_headers(from_id, to_id, event):
@@ -146,46 +307,124 @@ def registration_send(server, headers, content):
 # gap detection live in core). View access is rechecked per recipient on every
 # send so a revocation the app never saw (a group change) cuts the flow; a
 # failing one triggers subscribers_revalidate.
-def broadcast_event(crm_id, event, data, exclude=None):
+# broadcast_event(crm_id, event, data, exclude=None, handle=None) -> whether a
+# subscriber failed the view check. Within a transaction (handle) the
+# subscribers are read through it, and dropping one that failed is left to the
+# caller once it commits (events_commit), since that writes and sends. There
+# the event goes out when the transaction commits, where core can send it then,
+# so a change rolled back after a refusal sends none of its events; an older
+# core sends it at once.
+def broadcast_event(crm_id, event, data, exclude=None, handle=None):
 	if not crm_id:
-		return
-	subscribers = mochi.db.rows("select id from subscribers where crm=?", crm_id)
-	allowed = []
+		return False
+	suspended = broadcast_faults(event, data)
+	if suspended == None:
+		return False
+	members, stale = recipients(crm_id, handle)
+	if members == None:
+		return False
+	ids = [m["id"] for m in members if m["id"] not in suspended]
+	if handle and hasattr(handle, "broadcast"):
+		handle.broadcast(crm_id, crm_id, ids, "crm", event, data, exclude or "")
+	else:
+		mochi.broadcast.send(crm_id, crm_id, ids, "crm", event, data, exclude or "")
+	return stale
+
+# broadcast_faults(event, data) -> the recipients the broadcast finds
+# suspended, which it does not send to, or None when it is lost: the fault
+# points of a broadcast. "fail/broadcast" names the broadcasts the owner never
+# sends, as when they are lost, comma-separated, each "<event>" or
+# "<event>:<text>", the second for one whose data holds text; "hold/broadcast"
+# ("<seconds>:<event>" or "<seconds>:<event>:<text>") holds one back before it
+# goes; "fail/unreachable" names the recipients (comma-separated) the broadcast
+# finds suspended, each dropped as error_subscriber_unreachable drops one.
+def broadcast_faults(event, data):
+	held = development("hold/broadcast", "").split(":", 2)
+	if len(held) >= 2 and held[1] == event and (len(held) < 3 or held[2] in json.encode(data)) and mochi.text.valid(held[0], "natural"):
+		development_wait(int(held[0]))
+	for lost in development_list("fail/broadcast"):
+		named = lost.split(":", 1)
+		if named[0] == event and (len(named) < 2 or named[1] in json.encode(data)):
+			return None
+	suspended = [entity for entity in development_list("fail/unreachable") if mochi.text.valid(entity, "entity")]
+	for entity in suspended:
+		mochi.schedule.after("schedule_drop", {"entity": entity}, 0)
+	return suspended
+
+# recipients(crm_id, handle=None) -> (members, stale): who a CRM this user owns
+# sends to, as {id, name} rows - every subscriber that still passes the view
+# check, the owner's own identity left out - and whether a row failed it. Every
+# fan-out goes through here: broadcast_event, the snapshot an import sends and
+# the mention sender. Access comes through groups and wildcards, so a row can be
+# stale without this app having been told; one that fails is dropped
+# (subscribers_revalidate), here, or within a transaction (handle) by the
+# caller once it commits (events_commit), since that writes and sends. A
+# replica's roster (event_member_add) is the owner's to send to: for a CRM this
+# user does not own the answer is None, and nothing is sent.
+def recipients(crm_id, handle=None):
+	database = handle or mochi.db
+	if not database.exists("select 1 from crms where id=? and owner=1", crm_id):
+		return None, False
+	owner = get_owner_identity(crm_id, handle)
+	members = []
 	stale = False
-	for s in subscribers:
+	for s in database.rows("select id, name from subscribers where crm=?", crm_id) or []:
+		if s["id"] == owner:
+			continue
 		if check_crm_access(s["id"], crm_id, "view"):
-			allowed.append(s["id"])
+			members.append({"id": s["id"], "name": s["name"]})
 		else:
 			stale = True
-	if stale:
+	if stale and not handle:
 		subscribers_revalidate(crm_id)
-	mochi.broadcast.send(crm_id, crm_id, allowed, "crm", event, data, exclude or "")
+	return members, stale
 
 # Drop every subscriber that no longer passes the view check (access comes via
 # groups and wildcards, so a revoked subject does not map to rows) and send each
-# an access/revoke so its server purges the replica. The owner's identity is
-# always kept: it anchors get_owner_identity.
+# an access/revoke so its server purges the replica, then tell the members who
+# remain (member/remove). The owner's identity is always kept: it anchors
+# get_owner_identity. What a departed member did stays in the activity log.
 def subscribers_revalidate(crm_id):
+	if not mochi.db.exists("select 1 from crms where id=? and owner=1", crm_id):
+		return
 	owner = get_owner_identity(crm_id)
-	removed = False
-	for s in mochi.db.rows("select id from subscribers where crm=?", crm_id):
+	removed = []
+	for s in mochi.db.rows("select id from subscribers where crm=?", crm_id) or []:
 		if s["id"] == owner or check_crm_access(s["id"], crm_id, "view"):
 			continue
 		mochi.message.send(p2p_headers(crm_id, s["id"], "access/revoke"), {})
-		row_remove("watchers", "user=? and object in (select id from objects where crm=?)", [s["id"], crm_id])
-		mochi.db.execute("delete from activity where user=? and object in (select id from objects where crm=?)", s["id"], crm_id)
-		row_remove("subscribers", "crm=? and id=?", [crm_id, s["id"]])
-		# Dropping them from the fan-out list stops new events but not replay:
-		# core keeps a subscription record so a lagging subscriber can resync,
-		# and it lives on the log's own clock. Without this a revoked subject
-		# could still pull events created after their access was withdrawn.
-		mochi.broadcast.subscriber.remove(crm_id, s["id"])
-		removed = True
+		subscriber_remove(crm_id, s["id"])
+		removed.append(s["id"])
 	if removed:
 		row_set("crms", "id=?", [crm_id], {"updated": mochi.time.now()})
+		for id in removed:
+			broadcast_event(crm_id, "member/remove", {"crm": crm_id, "id": id})
 		fingerprint = mochi.entity.fingerprint(crm_id)
 		if fingerprint:
 			mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
+
+# subscriber_remove(crm_id, id): take a member off a CRM this user owns - their
+# watcher rows, their subscriber row and core's replay record - wherever a
+# subscriber row goes. Dropping them from the fan-out list stops new events but
+# not replay: core keeps a subscription record so a lagging subscriber can
+# resync, and it lives on the log's own clock. Without its removal a member who
+# unsubscribed, or whose access was withdrawn, could still pull events created
+# after they left. Their activity stays: it is the record of what they did.
+def subscriber_remove(crm_id, id):
+	row_remove("watchers", "user=? and object in (select id from objects where crm=?)", [id, crm_id])
+	row_remove("subscribers", "crm=? and id=?", [crm_id, id])
+	mochi.broadcast.subscriber.remove(crm_id, id)
+
+# subscriber_drop(entity): drop a subscriber core gave up on from every CRM this
+# user owns that has one, except where that row is the CRM owner's own, which
+# subscribers_revalidate keeps too, and tell the members who remain. A
+# replica's roster is the owner's to change.
+def subscriber_drop(entity):
+	for row in mochi.db.rows("select s.crm as crm from subscribers s join crms c on c.id=s.crm where s.id=? and c.owner=1", entity) or []:
+		if get_owner_identity(row["crm"]) == entity:
+			continue
+		subscriber_remove(row["crm"], entity)
+		broadcast_event(row["crm"], "member/remove", {"crm": row["crm"], "id": entity})
 
 # error_message_timeout: core calls this when a fan-out to a subscriber aged
 # out undelivered. Remove them only when the directory shows no host left
@@ -194,14 +433,27 @@ def subscribers_revalidate(crm_id):
 def error_message_timeout(e):
 	if e.detail.get("locations", 1) != 0:
 		return
-	row_remove("subscribers", "id=?", [e.entity])
+	subscriber_drop(e.entity)
 
 # error_subscriber_unreachable: core suspended this subscriber - every
 # delivery across the whole evict window failed with no contradicting
 # success - and asks us to drop them so fan-out stops paying for a dead
-# host. If they return, they re-subscribe.
+# host. If they return, they re-subscribe. Core asks from inside the broadcast
+# that found them suspended, which a change sends before its transaction
+# commits (events_commit), so the drop, which writes, is left to a scheduled
+# task: written here, it would wait on the lock that transaction holds until it
+# timed out.
 def error_subscriber_unreachable(e):
-	row_remove("subscribers", "id=?", [e.entity])
+	mochi.schedule.after("schedule_drop", {"entity": e.entity}, 0)
+
+# schedule_drop(e): the drop error_subscriber_unreachable put off.
+def schedule_drop(e):
+	if e.source != "schedule":
+		return
+	entity = e.data.get("entity", "")
+	if not mochi.text.valid(entity, "entity"):
+		return
+	subscriber_drop(entity)
 # error_broadcast_gap: core calls this when an unfillable broadcast gap was
 # skipped and events were permanently lost. broadcast/resync can't replay a
 # pruned gap, so pull a fresh full snapshot.
@@ -217,14 +469,18 @@ def error_broadcast_gap(e):
 # long idle). Matches core's broadcast_log_age.
 idle_resync_age = 7 * 86400
 
+# The seconds after a pull before request_resync starts another.
+RESYNC_THROTTLE = 60
+
 def request_resync(crm_id, repeat=False, budget=None, force=False):
 	"""Returns True iff every part of a fresh schema was fetched and applied
 	within this call. A pull that runs out of time is continued by
 	schedule_schema; one that fails waits for the next resync. repeat marks
 	the fresh pull a pull that skipped late rows asked for (schedule_resync).
 	budget is the seconds the call may spend on parts after the first,
-	SCHEMA_TIME when None (it is defined after this). force, for a resync the
-	user asks for, starts it at once whatever is under way."""
+	SCHEMA_TIME when None (it is defined after this). force, for the pull a
+	replaced design asks for (event_design_replace), starts it at once
+	whatever is under way."""
 	row = mochi.db.row("select server, synced from crms where id=? and owner=0", crm_id)
 	if not row:
 		return False
@@ -236,8 +492,9 @@ def request_resync(crm_id, repeat=False, budget=None, force=False):
 	# not held - may need what they read before it, so it runs after them
 	# rather than not at all.
 	pending = schema_continuing(crm_id)
-	if not force and (pending or (row["synced"] and now - row["synced"] < 60)):
-		resync_defer(crm_id, repeat, 61 if pending else 61 - (now - row["synced"]))
+	throttle = development("resync/throttle", RESYNC_THROTTLE)
+	if not force and (pending or (row["synced"] and now - row["synced"] < throttle)):
+		resync_defer(crm_id, repeat, throttle + 1 if pending else throttle + 1 - (now - row["synced"]))
 		return False
 	row_set("crms", "id=?", [crm_id], {"synced": now})
 	server = row["server"] or ""
@@ -249,12 +506,15 @@ def request_resync(crm_id, repeat=False, budget=None, force=False):
 	# live event landing after the read cancels its prune (schema_cancel).
 	pull = schema_begin(crm_id, True, repeat)
 	held = schema_holdings(crm_id)
+	# Fault point "hold/stock": the seconds the pull waits once it has taken
+	# stock, so a flow lands rows it did not hold before its first part.
+	development_hold("hold/stock")
 	schema = schema_fetch(crm_id, peer, SCHEMA_START)
 	if not schema or schema.get("error"):
 		schema_end(crm_id, pull)
 		return False
 	schema_claim(crm_id, pull)
-	if not insert_schema(crm_id, schema, peer, now, held, 0, SCHEMA_TIME if budget == None else budget, pull):
+	if not insert_schema(crm_id, schema, peer, now, held, 0, budget, pull):
 		return False
 	schema_completed(crm_id)
 	return True
@@ -310,17 +570,25 @@ def maybe_resubscribe(a, crm_id):
 	mochi.broadcast.touch(crm_id)
 
 # --- Fractional-index rank keys (#53) ---------------------------------------
-# A reorder writes ONE row's key, computed between its neighbours, so per-row
-# last-write-wins converges under multi-master (no whole-scope renumber, no
-# whole-scope broadcast). Canonical fractional indexing (Evan Wallace's
-# algorithm): a key is an integer header (length-prefixed magnitude) + a
-# fractional part. Append/prepend increment/decrement the header (base-62
-# counting -> logarithmic); only a true between-insert bisects the fraction.
-# ASCII-sorted alphabets, so SQLite BINARY order == key order; non-numeric text
-# in the INTEGER-affinity `rank` column stays text, so no column rebuild.
+# Canonical fractional indexing (Evan Wallace's algorithm): a key is an integer
+# header (length-prefixed magnitude) + a fractional part. Append/prepend
+# increment/decrement the header (base-62 counting -> logarithmic); only a true
+# between-insert bisects the fraction. ASCII-sorted alphabets, so SQLite BINARY
+# order == key order; non-numeric text in the INTEGER-affinity `rank` column
+# stays text, so no column rebuild. Only the owner mints keys, under the
+# database's write lock (rank_transaction). A move names the object it was
+# dropped beside and takes a key in the gap next to that object's across the
+# whole CRM, so no other object holds it; every object that shares the
+# neighbour's key is first given one of its own. The keys a move writes go to
+# subscribers in one object/ranks event, applied as sent.
 RANK_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 RANK_HEADERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 RANK_SMALLEST = "A00000000000000000000000000"  # 'A' + 26 zeros: smallest integer header
+RANK_LENGTH = 1024  # the longest key a copy takes from its owner
+# A move that writes a key longer than RANK_SPREAD spreads its neighbours' keys
+# again (rank_respread); one object/ranks event carries at most RANK_CHUNK keys.
+RANK_SPREAD = 96
+RANK_CHUNK = 200
 
 def rank_int_length(head):
 	i = RANK_HEADERS.index(head)
@@ -406,10 +674,12 @@ def rank_midpoint(a, b):
 	return RANK_ALPHABET[da] + rank_midpoint(a[1:] if len(a) > 0 else "", None)
 
 def rank_canonical(key):
-	# True if key is a valid canonical fractional-index key, vs a legacy INTEGER
-	# rank from before #53 (read from the DB as a Starlark int, or as a numeric
-	# string). TRANSITIONAL — remove with the tolerance guards in rank_between
-	# once every host has migrated.
+	# True if key is a valid canonical fractional-index key, vs an integer rank
+	# from before keys were canonical (sent by an owner as a number, or stored
+	# by a copy as digits, rank_copy). Kept for good: a copy stores an unusable
+	# key an owner sends as an integer, so a key read back is never assumed
+	# canonical. The keys a server held before keys were canonical were rewritten
+	# by rank_rebuild.
 	if key == None or type(key) != "string" or len(key) == 0:
 		return False
 	if RANK_HEADERS.find(key[0]) < 0:
@@ -417,10 +687,13 @@ def rank_canonical(key):
 	return rank_int_length(key[0]) <= len(key)
 
 def rank_between(a, b):
-	# A key strictly between a and b (None = before-all / after-all). A legacy
-	# integer rank cannot be placed on the canonical scale, so it is treated as an
-	# open boundary; drop these two guards and rank_canonical once every rank is
-	# canonical.
+	# A key strictly between a and b (None = before-all / after-all). An integer
+	# rank cannot be placed on the canonical scale, so it is treated as an open
+	# boundary (rank_canonical).
+	# Development value "ranks/work": the rounds of work each key takes to
+	# mint, so moves and creates made at once overlap.
+	for _ in range(development("ranks/work", 0)):
+		pass
 	if not rank_canonical(a):
 		a = None
 	if not rank_canonical(b):
@@ -451,37 +724,380 @@ def rank_between(a, b):
 		return i
 	return ia + rank_midpoint(fa, None)
 
-def rank_move_key(crm_id, object_id, field, target_value, scope_parent, pos):
-	# Fractional key for placing object_id at 1-based position `pos` within its
-	# scope (a status column, or a parent's children), from the neighbours either
-	# side of the drop slot. Reads only; the caller writes the one row.
-	if scope_parent != None:
-		others = mochi.db.rows("select id, rank from objects where crm=? and parent=? and id!=? order by rank asc", crm_id, scope_parent, object_id) or []
-	else:
-		others = mochi.db.rows("select o.id, o.rank from objects o left join \"values\" v on v.object = o.id and v.field=? where o.crm=? and coalesce(v.value, '')=? and o.id!=? order by o.rank asc", field, crm_id, target_value, object_id) or []
+# rank_spread(a, b, n) -> n keys strictly between a and b (None = open), in
+# order. Between two keys they are bisected, the middle one first and each half
+# the same way, so their length grows with the log of n, not with n; toward an
+# open end each steps on from the last, as an append does. Wallace's
+# generateNKeysBetween, mirrored by rankSpread in lib/web.
+def rank_spread(a, b, n):
+	if n <= 0:
+		return []
+	if n == 1:
+		return [rank_between(a, b)]
+	if b == None:
+		keys = [rank_between(a, None)]
+		for _ in range(n - 1):
+			keys.append(rank_between(keys[-1], None))
+		return keys
+	if a == None:
+		keys = [rank_between(None, b)]
+		for _ in range(n - 1):
+			keys.append(rank_between(None, keys[-1]))
+		return list(reversed(keys))
+	middle = n // 2
+	key = rank_between(a, b)
+	return rank_spread(a, key, middle) + [key] + rank_spread(key, b, n - middle - 1)
+
+# rank_valid(key) -> whether key is one a copy takes from its owner: canonical,
+# over the alphabet and no longer than RANK_LENGTH.
+def rank_valid(key):
+	return rank_canonical(key) and len(key) <= RANK_LENGTH and key.lstrip(RANK_ALPHABET) == ""
+
+# rank_copy(value) -> the key a copy stores for an object its owner sends whole
+# (a create, its answer, a sync): a valid key as it is, and anything else as an
+# integer from before keys were canonical, 0 when it is not one. The column is
+# text, so the integer is written as twenty digits, offset to be positive: such
+# keys then order as their numbers do, and before every canonical key, whose
+# first character is a letter.
+def rank_copy(value):
+	if rank_valid(value):
+		return value
+	number = max(-RANK_OFFSET, min(RANK_OFFSET - 1, safe_int(value))) + RANK_OFFSET
+	digits = str(number)
+	return "0" * (20 - len(digits)) + digits
+
+# The offset rank_copy adds to an integer key: half of twenty digits' range.
+RANK_OFFSET = 10000000000000000000
+
+# rank_rebuild() makes objects.rank the text column its keys are, for a database
+# made when it was declared an integer, and gives every object a key that is
+# not a valid one (rank_valid) - an integer from before keys were canonical,
+# or anything else - a canonical key in the place it holds in its CRM's order:
+# between the valid keys either side of it (rank_spread). SQLite orders
+# integers before text, so the integers come first, as they did. Objects are
+# referenced by foreign keys, so the table is not rebuilt: the column is
+# renamed, a text one added and filled, and the old one dropped, its index
+# with it.
+def rank_rebuild():
+	mochi.db.execute("alter table objects rename column rank to legacy")
+	mochi.db.execute("alter table objects add column rank text not null default ''")
+	mochi.db.execute("update objects set rank=legacy")
+	for crm in mochi.db.rows("select distinct crm from objects") or []:
+		rows = mochi.db.rows("select id, legacy from objects where crm=? order by legacy asc, created desc, id desc", crm["crm"]) or []
+		run = []
+		previous = None
+		for row in list(rows) + [None]:
+			key = row["legacy"] if row else None
+			if row and not rank_valid(key):
+				run.append(row["id"])
+				continue
+			if run:
+				for object_id, fresh in zip(run, rank_spread(previous, key, len(run))):
+					mochi.db.execute("update objects set rank=? where id=?", fresh, object_id)
+				run = []
+			previous = key
+	mochi.db.execute("drop index if exists objects_rank")
+	mochi.db.execute("alter table objects drop column legacy")
+	mochi.db.execute("create index if not exists objects_rank on objects(crm, rank)")
+
+# rank_transaction(object_id) -> an open transaction holding the database's
+# write lock, which a key is minted under: two moves, or a move and a create,
+# that read one gap at once would each mint the key in it. Its first statement
+# writes, so a second waits its turn there; one that read first could not write
+# once another had, and would fail. Every read and write of the mint goes
+# through it, since a statement outside it would wait on the lock it holds.
+def rank_transaction(object_id):
+	handle = mochi.db.transaction()
+	handle.execute("update objects set rank=rank where id=?", object_id)
+	return handle
+
+# version_take(versions, object_id, handle) -> the version object_id takes in the
+# change whose transaction handle is. An owner counts in an object's version
+# every change it makes to the object - its values, parent, class and key, a key
+# it unties or spreads again included - raised once in the change's own
+# transaction, and every event and answer that writes the object carries it, so
+# a copy orders two changes made in one second, and keeps a later key over an
+# earlier answer's. versions holds what the change has taken, {id: version}, so
+# each object it changes is raised once however many of its rows it writes.
+def version_take(versions, object_id, handle):
+	if object_id not in versions:
+		handle.execute("update objects set version=version+1 where id=?", object_id)
+		row = handle.row("select version from objects where id=?", object_id)
+		versions[object_id] = row["version"] if row else 0
+	return versions[object_id]
+
+def rank_neighbours(crm_id, object_id, scope, pos, handle):
+	# The objects either side of 1-based position `pos` within the move's scope,
+	# as (after, before) ids, for a client that sends a position rather than the
+	# neighbour it dropped beside. They are counted in the scope rank_member
+	# holds a neighbour to - the column, the lane and the parent alike - since a
+	# neighbour counted elsewhere would be refused there, and the move would do
+	# nothing.
+	joins, conditions, joined, conditioned = rank_scope(scope)
+	others = handle.rows("select o.id as id from objects o" + joins + " where o.crm=? and o.id!=?" + conditions + " order by o.rank asc, o.created desc, o.id desc", *(joined + [crm_id, object_id] + conditioned)) or []
 	n = len(others)
 	if pos < 1:
 		pos = 1
 	if pos > n + 1:
 		pos = n + 1
-	before = others[pos - 2]["rank"] if pos >= 2 else None
-	after = others[pos - 1]["rank"] if (pos - 1) < n else None
-	if after == None:
-		# Appending to the end of this scope: anchor on the crm-wide max so the
-		# minted key is globally unique (see rank_after_all). A pure increment of
-		# this scope's last re-mints keys that cards in other scopes still hold.
-		return rank_after_all(crm_id, object_id)
-	return rank_between(before, after)
+	after = others[pos - 2]["id"] if pos >= 2 else None
+	before = others[pos - 1]["id"] if (pos - 1) < n else None
+	return after, before
 
-def rank_after_all(crm_id, exclude_id):
+def rank_beside(crm_id, exclude_id, key, after, handle):
+	# A key directly after (or before) `key` in the whole CRM's order: between it
+	# and the next key any object holds, so no other object, in any column or
+	# parent, can hold the key minted. A key minted between two neighbours of one
+	# column alone may be one a card elsewhere holds, and two cards with one key
+	# have no place between them.
+	if after:
+		row = handle.row("select min(rank) as r from objects where crm=? and id!=? and rank>?", crm_id, exclude_id, key)
+		return rank_between(key, row["r"] if row else None)
+	row = handle.row("select max(rank) as r from objects where crm=? and id!=? and rank<?", crm_id, exclude_id, key)
+	return rank_between(row["r"] if row else None, key)
+
+def rank_untie(crm_id, exclude_id, anchor, ranks, versions, handle):
+	# The anchor's key, after giving each object that shares it one of its own,
+	# spread through the gap around it in the order lists show them. Each new key
+	# is appended to ranks as {id, rank, version}, the object's version raised
+	# for it (version_take). None if the anchor is not in the CRM,
+	# or holds a key from before keys were canonical: such a key has no place on
+	# the scale, and one minted beside it would sort after every such key and
+	# could be one another object holds.
+	row = handle.row("select rank from objects where id=? and crm=?", anchor, crm_id)
+	if not row or not rank_canonical(row["rank"]):
+		return None
+	key = row["rank"]
+	tied = handle.rows("select id from objects where crm=? and id!=? and rank=? order by created desc, id desc", crm_id, exclude_id, key) or []
+	if len(tied) < 2:
+		return key
+	low = handle.row("select max(rank) as r from objects where crm=? and id!=? and rank<?", crm_id, exclude_id, key)
+	high = handle.row("select min(rank) as r from objects where crm=? and id!=? and rank>?", crm_id, exclude_id, key)
+	keys = rank_spread(low["r"] if low else None, high["r"] if high else None, len(tied))
+	for t, k in zip(tied, keys):
+		handle.execute("update objects set rank=? where id=?", k, t["id"])
+		ranks.append({"id": t["id"], "rank": k, "version": version_take(versions, t["id"], handle)})
+		if t["id"] == anchor:
+			key = k
+	return key
+
+def move_place_check(object_id, after, before):
+	# The error a move's neighbours give, or None: each one sent is the id of
+	# another object. Whether it is still in the CRM is move_rank's to judge,
+	# since one deleted since the board was read leaves the other.
+	for anchor in [after, before]:
+		if anchor == None or anchor == "":
+			continue
+		if type(anchor) != "string" or anchor == object_id:
+			return {"key": "errors.invalid_value"}
+	return None
+
+# rank_scope(scope) -> (joins, conditions, join arguments, condition arguments):
+# the SQL that keeps, of the objects o of a statement, those in a move's scope
+# (see move_rank). The column or the lane for no value holds, beside the
+# objects with none, those whose value no option of the field has for the
+# moved object's class (scope's class), as clients draw them there: a deleted
+# option's, or another class's.
+def rank_scope(scope):
+	joins = ""
+	conditions = ""
+	joined = []
+	conditioned = []
+	for field, value, alias in [(scope["field"], scope["value"], "c"), (scope["lane"], scope["row"], "l")]:
+		if not field:
+			continue
+		joins += " left join \"values\" " + alias + " on " + alias + ".object=o.id and " + alias + ".field=?"
+		joined.append(field)
+		if value:
+			conditions += " and coalesce(" + alias + ".value, '')=?"
+			conditioned.append(value)
+		else:
+			conditions += (" and (coalesce(" + alias + ".value, '')='' or (exists (select 1 from fields f where f.crm=o.crm and f.class=? and f.id=? and f.fieldtype='enumerated')"
+				+ " and not exists (select 1 from options n where n.crm=o.crm and n.class=? and n.field=? and n.id=" + alias + ".value)))")
+			conditioned += [scope["class"], field, scope["class"], field]
+	if scope["parent"] != None:
+		conditions += " and o.parent=?"
+		conditioned.append(scope["parent"])
+	return joins, conditions, joined, conditioned
+
+# rank_member(crm_id, anchor, scope, handle) -> whether anchor is an object of
+# the CRM in the move's scope: a neighbour moved to another column, lane or
+# parent since the board was read is no neighbour there.
+def rank_member(crm_id, anchor, scope, handle):
+	joins, conditions, joined, conditioned = rank_scope(scope)
+	return handle.exists("select 1 from objects o" + joins + " where o.id=? and o.crm=?" + conditions, *(joined + [anchor, crm_id] + conditioned))
+
+# rank_edge(crm_id, object_id, key, scope, after, handle) -> a key past the CRM's
+# last (after) or below its first, when the anchor holding key is the last or
+# first object of the move's scope; else None. A drop at a column's end beside
+# its last card would otherwise take the gap to the next key in the whole CRM,
+# usually another column's, and each such drop halves it, so a column appended
+# to grows its keys by a character every six or so drops. None too when the
+# CRM's end holds a key no owner mints, which has no place on the scale.
+def rank_edge(crm_id, object_id, key, scope, after, handle):
+	joins, conditions, joined, conditioned = rank_scope(scope)
+	beyond = " and o.rank>?" if after else " and o.rank<?"
+	if handle.exists("select 1 from objects o" + joins + " where o.crm=? and o.id!=?" + beyond + conditions, *(joined + [crm_id, object_id, key] + conditioned)):
+		return None
+	if after:
+		row = handle.row("select max(rank) as r from objects where crm=? and id!=?", crm_id, object_id)
+	else:
+		row = handle.row("select min(rank) as r from objects where crm=? and id!=? and typeof(rank)='text'", crm_id, object_id)
+	edge = row["r"] if row else None
+	if not rank_valid(edge):
+		return None
+	return rank_between(edge, None) if after else rank_between(None, edge)
+
+# rank_bound(key) -> whether a spread of keys may stand beside key: none, an
+# integer from before keys were canonical, a key a copy takes, or text that
+# sorts below or above every such key. Anything else, a key past RANK_LENGTH or
+# off the alphabet, cannot be bisected, and is spread over itself.
+def rank_bound(key):
+	if key == None or type(key) != "string":
+		return True
+	return rank_valid(key) or key < "A" or key >= "{"
+
+# rank_crowded(key) -> whether a spread must reach past key, the first key beyond
+# one side of its window: one that cannot be bisected (rank_bound), or one past
+# half of RANK_SPREAD, which lies among the long keys the drops grew there, so a
+# spread stopping at it would be as long.
+def rank_crowded(key):
+	if key == None or type(key) != "string":
+		return False
+	return not rank_bound(key) or len(key) > development("ranks/spread", RANK_SPREAD) // 2
+
+# rank_respread(crm_id, ranks, versions, handle): when a key in ranks, the keys
+# a move wrote as {id, rank, version}, is past RANK_SPREAD, give the objects
+# around it new keys spread evenly through a wider gap, in the order lists show
+# them (rank asc, created desc, id desc), so none is past half of RANK_SPREAD.
+# Repeated drops into one gap halve it each time, and a key there grows by a
+# character every six or so; past RANK_LENGTH a copy takes none, and would show
+# the object first. Each long key is spread around on its own, since a move's
+# keys may lie far apart - a neighbour's untie beside one, the moved object at
+# the CRM's end - and the objects between them need no new keys. The objects
+# taken are those holding the key and eight either side, a side doubling while
+# the key just past it is crowded (rank_crowded), so a cluster of long keys on
+# one side does not widen the other, and both doubling while the spread is
+# still too long; a side stops at the CRM's end. Each key rewritten is added to
+# ranks, or replaces the one there for its object, with the object's version
+# raised for it (version_take). Runs in the move's transaction
+# (rank_transaction).
+def rank_respread(crm_id, ranks, versions, handle):
+	longest = development("ranks/spread", RANK_SPREAD)
+	limit = longest // 2
+	for key in sorted([r["rank"] for r in ranks if type(r["rank"]) == "string" and len(r["rank"]) > longest]):
+		# An earlier key's spread may have taken this one too.
+		middle = handle.rows("select id, rank from objects where crm=? and rank=? order by created desc, id desc", crm_id, key) or []
+		if not middle:
+			continue
+		lower = 8
+		upper = 8
+		window = None
+		spread = None
+		for _ in range(64):
+			below = handle.rows("select id, rank from objects where crm=? and rank<? order by rank desc, created asc, id asc limit ?", crm_id, key, lower + 1) or []
+			above = handle.rows("select id, rank from objects where crm=? and rank>? order by rank asc, created desc, id desc limit ?", crm_id, key, upper + 1) or []
+			low = below[lower]["rank"] if len(below) > lower else None
+			high = above[upper]["rank"] if len(above) > upper else None
+			widen = rank_crowded(low)
+			deepen = rank_crowded(high)
+			if not widen and not deepen:
+				window = list(reversed(below[:lower])) + list(middle) + list(above[:upper])
+				spread = rank_spread(low if rank_valid(low) else None, high if rank_valid(high) else None, len(window))
+				if (low == None and high == None) or max([len(k) for k in spread]) <= limit:
+					break
+				widen = low != None
+				deepen = high != None
+			if widen:
+				lower *= 2
+			if deepen:
+				upper *= 2
+		if not window:
+			continue
+		written = {}
+		for i, r in enumerate(ranks):
+			written[r["id"]] = i
+		for o, k in zip(window, spread):
+			if o["rank"] == k:
+				continue
+			handle.execute("update objects set rank=? where id=?", k, o["id"])
+			version = version_take(versions, o["id"], handle)
+			if o["id"] in written:
+				ranks[written[o["id"]]]["rank"] = k
+				ranks[written[o["id"]]]["version"] = version
+			else:
+				written[o["id"]] = len(ranks)
+				ranks.append({"id": o["id"], "rank": k, "version": version})
+
+# rank_broadcast(crm_id, ranks, now, user_id, events): add to events, for
+# events_commit, the object/ranks events that tell subscribers the keys a move
+# wrote, at most RANK_CHUNK in each, with the owner's time for the move. Each
+# entry carries its object's version, and a copy holding a later change of the
+# object skips it.
+def rank_broadcast(crm_id, ranks, now, user_id, events):
+	chunk = development("ranks/chunk", RANK_CHUNK)
+	for start in range(0, len(ranks), chunk):
+		events.append({"event": "object/ranks", "data": {
+			"crm": crm_id, "ranks": ranks[start:start + chunk], "user": user_id, "updated": now,
+		}})
+
+# move_rank(crm_id, object_id, scope, place, moved, versions, handle) -> every
+# key the move writes, as {id, rank, version} rows: object_id's, any a
+# neighbour's tie took and any spread again around them, each with its
+# object's version for the move (version_take). scope is where the move puts
+# the object, as {"field", "value", "lane", "row", "parent", "class"}: the
+# board's field and the value it takes there, its lane field and that value,
+# each "" where the move names none, the parent whose children it goes among,
+# None for none, and the object's class, whose options say which values the
+# column or lane for no value holds (rank_scope). place holds after and
+# before, the objects it was dropped directly
+# after and before, and the key goes beside the first of them still in that
+# scope: one deleted or moved elsewhere since the board was read leaves the
+# other. Beside the scope's last object, or above its first, it goes past the
+# CRM's last key or below its first (rank_edge), but only when the drop named
+# no neighbour on the far side: a list that draws other scopes' objects
+# between its own, a filtered or grouped one, sends both, and the object goes
+# between them. A client that predates them sends rank, a 1-based position
+# within scope. With no neighbour, a move to another column (moved) goes to
+# the end, and anything else keeps its key. Every read and write is the move's
+# transaction's (handle).
+def move_rank(crm_id, object_id, scope, place, moved, versions, handle):
+	# Fault point "fail/mint": the key cannot be minted, and the move fails.
+	if development("fail/mint", False):
+		fail("the key is not minted by the fault point fail/mint")
+	after = place.get("after") or None
+	before = place.get("before") or None
+	rank = place.get("rank")
+	if after == None and before == None and rank != None:
+		after, before = rank_neighbours(crm_id, object_id, scope, int(rank), handle)
+		if after == None and before == None:
+			moved = True
+	ranks = []
+	key = None
+	for anchor, beside, far in [(after, True, before), (before, False, after)]:
+		if anchor == None or not rank_member(crm_id, anchor, scope, handle):
+			continue
+		found = rank_untie(crm_id, object_id, anchor, ranks, versions, handle)
+		if found != None:
+			key = (rank_edge(crm_id, object_id, found, scope, beside, handle) if far == None else None) or rank_beside(crm_id, object_id, found, beside, handle)
+			break
+	if key == None and moved:
+		key = rank_after_all(crm_id, object_id, handle)
+	if key != None:
+		handle.execute("update objects set rank=? where id=?", key, object_id)
+		ranks.append({"id": object_id, "rank": key, "version": version_take(versions, object_id, handle)})
+	rank_respread(crm_id, ranks, versions, handle)
+	return ranks
+
+def rank_after_all(crm_id, exclude_id, handle):
 	# A key greater than every key in the CRM (excluding the row being moved).
 	# Anchored on the crm-wide max, not the scope's: a per-scope max re-mints keys
 	# that cards moved elsewhere still hold. crm-max >= any scope's last, so the
 	# key still sorts last in the target scope.
 	if exclude_id != None:
-		row = mochi.db.row("select max(rank) as r from objects where crm=? and id!=?", crm_id, exclude_id)
+		row = handle.row("select max(rank) as r from objects where crm=? and id!=?", crm_id, exclude_id)
 	else:
-		row = mochi.db.row("select max(rank) as r from objects where crm=?", crm_id)
+		row = handle.row("select max(rank) as r from objects where crm=?", crm_id)
 	return rank_between(row["r"] if (row and row["r"]) else None, None)
 
 def database_upgrade(version):
@@ -530,6 +1146,49 @@ def database_upgrade(version):
 		# creator, so its rows stay the object's.
 		attachment_schema_kind()
 		mochi.db.execute("update attachments set kind='comment' where object in (select id from comments) and object not in (select id from objects)")
+	if version == 12:
+		# A level is a ceiling (access_ceiling). Each subject an earlier
+		# access/set or create gave one allow is re-set at the highest level it
+		# is allowed, so a group's, "+"'s or "*"'s broader grant no longer
+		# reaches it.
+		for row in mochi.db.rows("select id from crms where owner=1") or []:
+			access_rewrite("crm/" + row["id"])
+	if version == 13:
+		# The key index leads with the CRM: a move reads the gap beside a key
+		# within one CRM, and the list reads one CRM in key order. With the rank
+		# alone, each read scanned the CRM's rows.
+		mochi.db.execute("drop index if exists objects_rank")
+		mochi.db.execute("create index if not exists objects_rank on objects(crm, rank)")
+	if version == 14:
+		# Each object counts the changes its owner makes to it (version_take),
+		# which every event and answer that writes the object carries, so a
+		# copy orders two changes made in one second and a key re-spread
+		# after an answer was read. Rows from before start at none.
+		if "version" not in [c["name"] for c in mochi.db.table("objects")]:
+			mochi.db.execute("alter table objects add column version integer not null default 0")
+		# A group's "No access" is one "*" deny, which core takes as a veto over
+		# every group's grant on the CRM (access_ceiling).
+		for row in mochi.db.rows("select id from crms where owner=1") or []:
+			access_veto("crm/" + row["id"])
+	if version == 15:
+		# When each subscriber was last sent the whole CRM, so a subscribe
+		# repeated within snapshot_seconds is answered with nothing
+		# (event_subscribe). Rows from before start at never. Idempotent via the
+		# column list.
+		if "sent" not in [c["name"] for c in mochi.db.table("subscribers")]:
+			mochi.db.execute("alter table subscribers add column sent integer not null default 0")
+	if version == 16:
+		# objects.rank holds fractional-index keys, text, but was declared an
+		# integer; the keys from before keys were canonical become canonical
+		# ones in the order they had (rank_rebuild).
+		if [c["type"].lower() for c in mochi.db.table("objects") if c["name"] == "rank"] != ["text"]:
+			rank_rebuild()
+	if version == 17:
+		# A view's own columns of a list ("class", "id"), apart from its
+		# fields, so a field whose id is "class" or "id" no longer switches
+		# them on.
+		if "show" not in [c["name"] for c in mochi.db.table("views")]:
+			mochi.db.execute("alter table views add column show text not null default ''")
 
 # Create database with all 18 tables
 def database_create():
@@ -552,12 +1211,14 @@ def database_create():
 	)""")
 	mochi.db.execute("create index if not exists crms_fingerprint on crms(fingerprint)")
 
-	# 2. subscribers - subscribers to owned crms
+	# 2. subscribers - subscribers to owned crms, and on a replica the owner's
+	# roster (event_member_add), its owner's row first
 	mochi.db.execute("""create table if not exists subscribers (
 		crm text not null references crms(id),
 		id text not null,
 		name text not null default '',
 		subscribed integer not null,
+		sent integer not null default 0,
 		primary key (crm, id)
 	)""")
 	mochi.db.execute("create index if not exists subscribers_id on subscribers(id)")
@@ -625,7 +1286,8 @@ def database_create():
 	)""")
 	mochi.db.execute("create index if not exists options_field on options(crm, class, field)")
 
-	# 7. views - board and list configurations
+	# 7. views - board and list configurations; show lists the columns of its
+	# own a list view draws ("class", "id"), apart from the fields it shows
 	mochi.db.execute("""create table if not exists views (
 		crm text not null references crms(id),
 		id text not null,
@@ -638,6 +1300,7 @@ def database_create():
 		direction text not null default 'asc',
 		rank integer not null default 0,
 		border text not null default '',
+		show text not null default '',
 		primary key (crm, id)
 	)""")
 	mochi.db.execute("create index if not exists views_crm on views(crm)")
@@ -668,15 +1331,16 @@ def database_create():
 		crm text not null references crms(id),
 		class text not null,
 		parent text not null default '',
-		rank integer not null default 0,
 		created integer not null,
 		updated integer not null,
+		version integer not null default 0,
+		rank text not null default '',
 		foreign key (crm, class) references classes(crm, id)
 	)""")
 	mochi.db.execute("create index if not exists objects_crm on objects(crm)")
 	mochi.db.execute("create index if not exists objects_class on objects(crm, class)")
 	mochi.db.execute("create index if not exists objects_parent on objects(parent)")
-	mochi.db.execute("create index if not exists objects_rank on objects(rank)")
+	mochi.db.execute("create index if not exists objects_rank on objects(crm, rank)")
 	mochi.db.execute("create index if not exists objects_created on objects(created)")
 	mochi.db.execute("create index if not exists objects_updated on objects(updated)")
 
@@ -761,6 +1425,21 @@ def database_create():
 # checked in the same statement: a pull's part names the parent a row's foreign
 # key needs, and a purge beside it could remove that parent between a separate
 # check and the write.
+#
+# Each writer below binds one value to each placeholder, and refuses - writing
+# nothing, answering False - a value that is a list, tuple or dict. Core spreads
+# a list over the placeholders after it and refuses a tuple beside other values
+# (db_parameters), and a peer's JSON array arrives as a tuple: bound by
+# position, a tuple id once shifted every later value into the next column, the
+# CRM's own among them, and the row landed in another CRM. A list a caller means
+# to spread goes straight to mochi.db (rows_in, schema_keep, schema_prune).
+def row_bindable(table, params):
+	for value in params:
+		if type(value) in ["list", "tuple", "dict"]:
+			mochi.log.debug("Refusing a write to %s: a %s where one value belongs", table, type(value))
+			return False
+	return True
+
 def row_merge(table, keys, row, handle=None, guard=None):
 	cols = list(row)
 	fields = [c for c in cols if c not in keys]
@@ -771,26 +1450,32 @@ def row_merge(table, keys, row, handle=None, guard=None):
 		params = params + list(guard[1])
 	else:
 		values = "values (" + ", ".join(["?" for c in cols]) + ")"
+	if not row_bindable(table, params):
+		return False
 	sql = "insert into \"" + table + "\" (" + ", ".join(["\"" + c + "\"" for c in cols]) + ") " + values + " on conflict (" + ", ".join(["\"" + k + "\"" for k in keys]) + ") " + conflict
 	if handle:
 		handle.execute(sql, *params)
 	else:
 		mochi.db.execute(sql, *params)
+	return True
 
-def row_set(table, where, args, updates):
+def row_set(table, where, args, updates, handle=None):
 	fields = list(updates)
-	mochi.db.execute("update \"" + table + "\" set " + ", ".join(["\"" + c + "\"=?" for c in fields]) + " where (" + where + ")", *([updates[c] for c in fields] + list(args)))
+	params = [updates[c] for c in fields] + list(args)
+	if not row_bindable(table, params):
+		return False
+	(handle or mochi.db).execute("update \"" + table + "\" set " + ", ".join(["\"" + c + "\"=?" for c in fields]) + " where (" + where + ")", *params)
+	return True
 
 def row_remove(table, where, args, handle=None):
 	sql = "delete from \"" + table + "\" where (" + where + ")"
+	if not row_bindable(table, list(args)):
+		return False
 	if handle:
 		handle.execute(sql, *args)
 	else:
 		mochi.db.execute(sql, *args)
-
-def row_rekey(table, where, args, newkeys):
-	fields = list(newkeys)
-	mochi.db.execute("update \"" + table + "\" set " + ", ".join(["\"" + c + "\"=?" for c in fields]) + " where (" + where + ")", *([newkeys[c] for c in fields] + list(args)))
+	return True
 
 def object_merge(row, guard=None):
 	row_merge("objects", ["id"], row, None, guard)
@@ -839,6 +1524,37 @@ def comment_bound(comment_id, object_id):
 		return False
 	return mochi.db.exists("select 1 from comments where id=? and object=?", comment_id, object_id)
 
+# comment_parent_check(comment_id, object_id, parent) -> where a comment a peer
+# sends may hang: "ok" at the top ("") or under another comment of the same
+# object whose own chain of parents does not pass through this one, "late"
+# under a comment the replica does not hold yet, "refused" anywhere else - under
+# itself, under another object's comment, or closing a loop. A loop would leave
+# the comments in no thread, and deleting one would walk it.
+def comment_parent_check(comment_id, object_id, parent):
+	if parent == "":
+		return "ok"
+	if type(parent) != "string" or parent == comment_id:
+		return "refused"
+	row = mochi.db.row("select object, parent from comments where id=?", parent)
+	if not row:
+		return "late"
+	if row["object"] != object_id:
+		return "refused"
+	total = mochi.db.row("select count(*) as n from comments where object=?", object_id)["n"]
+	seen = {parent: True}
+	current = row["parent"]
+	for _ in range(total + 1):
+		if not current:
+			return "ok"
+		if current == comment_id or current in seen:
+			return "refused"
+		seen[current] = True
+		above = mochi.db.row("select parent from comments where id=? and object=?", current, object_id)
+		if not above:
+			return "ok"
+		current = above["parent"]
+	return "refused"
+
 # Both endpoints must be objects in this CRM: links are keyed (source, target,
 # linktype) with the CRM outside the key, so a row whose endpoints live
 # elsewhere overwrites that CRM's own link.
@@ -884,17 +1600,40 @@ def safe_int(value, default=0):
 	return int(s) if decimal(s) else default
 
 def check_length(value, max_len):
-	"""Return True if value is a string exceeding max_len."""
-	return value != None and len(str(value)) > max_len
+	"""Return True if value is longer than max_len characters. A Starlark len()
+	counts bytes, which would refuse a name in Chinese at a third of the
+	length a Latin one may have."""
+	return value != None and text_length(str(value)) > max_len
 
-# Read the user's BCP 47 language tag, or "en" if unset / anonymous
+# text_length(text) -> how many characters text holds, as a limit stated to
+# users counts them.
+def text_length(text):
+	return len(list(text.codepoints()))
+
+# text_cut(text, length) -> text cut to at most length characters, never
+# inside one: a Starlark slice counts bytes, and in any script but Latin ends
+# inside a character, which every surface then shows as a replacement mark. A
+# core before mochi.text.cut takes the first length code points, which lie
+# within the first four times as many bytes.
+def text_cut(text, length):
+	if hasattr(mochi.text, "cut"):
+		return mochi.text.cut(text, length)
+	return "".join(list(text[:4 * length].codepoints())[:length])
+
+# user_language(a) -> the user's BCP 47 language tag, lower-cased, as core
+# resolves its own labels: the chosen language, else, for a user on automatic
+# detection ("auto" or none chosen), the one their interface last used, else
+# "en". A template written in another language stays in it for good.
 def user_language(a):
+	if hasattr(mochi.app, "language"):
+		return mochi.app.language()
 	if not a.user:
 		return "en"
-	pref = a.user.preference.get("language")
-	if not pref:
-		return "en"
-	return str(pref).strip().lower()
+	for name in ["language", "last_language"]:
+		value = str(a.user.preference.get(name) or "").strip().lower()
+		if value and value != "auto":
+			return value
+	return "en"
 
 # Strip the trailing hyphen-separated subtag. Mirrors core's strip_subtag.
 def strip_subtag(lang):
@@ -903,15 +1642,24 @@ def strip_subtag(lang):
 		return ""
 	return lang[:i]
 
-# Build the BCP 47 fallback chain for a language tag. Mirrors core's
-# language_fallbacks (lower-cased, parents stripped one subtag at a time,
-# always ending with "en"). The resolver caller skips uninstalled tags.
+# Build the BCP 47 fallback chain for a language tag, as core resolves its own
+# labels (language_fallbacks in core/server/labels.go): the tag, then the
+# catalogue core redirects a variant to where stripping a subtag would not reach
+# it (zh-hk and yue read zh-hant, es-ar reads es-419, nn reads nb), then parents
+# one subtag at a time, always ending with "en". The resolver caller skips
+# uninstalled tags. redirects is core's variant_redirects;
+# claude/scripts/test_i18n_glossary.py holds the two together.
 def language_fallbacks(lang):
+	redirects = {"en-ph": "en-us", "zh-hk": "zh-hant", "yue": "zh-hant", "es-ar": "es-419", "nn": "nb"}
 	lang = lang.strip().lower() if lang else ""
 	if lang == "" or lang == "en":
 		return ["en"]
 	chain = [lang]
-	parent = strip_subtag(lang)
+	parent = lang
+	if lang in redirects:
+		parent = redirects[lang]
+		chain.append(parent)
+	parent = strip_subtag(parent)
 	for _ in range(8):
 		if parent == "" or parent == "en":
 			break
@@ -1037,7 +1785,7 @@ def apply_template(crm_id, data=None, lang="en", template_id="crm", handle=None)
 
 	# Create views
 	for i, v in enumerate(data.get("views", [])):
-		row_merge("views", ["crm", "id"], {"crm": crm_id, "id": v["id"], "name": substitute_labels(v["name"], labels), "viewtype": v.get("viewtype", "board"), "filter": v.get("filter", ""), "columns": v.get("columns", ""), "rows": v.get("rows", ""), "sort": v.get("sort", ""), "direction": v.get("direction", "asc"), "rank": i, "border": v.get("border", "")}, handle)
+		row_merge("views", ["crm", "id"], {"crm": crm_id, "id": v["id"], "name": substitute_labels(v["name"], labels), "viewtype": v.get("viewtype", "board"), "filter": v.get("filter", ""), "columns": v.get("columns", ""), "rows": v.get("rows", ""), "sort": v.get("sort", ""), "direction": v.get("direction", "asc"), "rank": i, "border": v.get("border", ""), "show": view_show(v.get("show")) or ""}, handle)
 		# Add view classes if specified
 		for vclass in v.get("classes", []):
 			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": v["id"], "class": vclass}, handle)
@@ -1116,14 +1864,14 @@ def design_export(crm_id):
 	for vc in mochi.db.rows("select view, class from view_classes where crm=?", crm_id) or []:
 		vc_map.setdefault(vc["view"], []).append(vc["class"])
 	views = []
-	view_rows = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border from views where crm=? order by rank", crm_id) or []
+	view_rows = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border, show from views where crm=? order by rank", crm_id) or []
 	for v in view_rows:
 		view = {
 			"id": v["id"],
 			"name": v["name"],
 			"viewtype": v["viewtype"],
 		}
-		for key in ["filter", "columns", "rows", "sort", "border"]:
+		for key in ["filter", "columns", "rows", "sort", "border", "show"]:
 			if v[key]:
 				view[key] = v[key]
 		if v["direction"] and v["direction"] != "asc":
@@ -1157,11 +1905,15 @@ def action_design_export(a):
 # Replace a crm's design with data; deletes run in foreign-key order.
 # template_id lets {labels.X} placeholders resolve; literal names pass through
 # because substitute_labels short-circuits without one.
-def design_replace(crm_id, data, lang, template_id):
+def design_replace(crm_id, data, lang, template_id, handle=None):
 	# One transaction: a failure between the deletes and apply_template must not
 	# leave a CRM with no design. An uncommitted handle is rolled back when the
-	# Starlark thread tears down, so error paths need no explicit rollback.
-	handle = mochi.db.transaction()
+	# Starlark thread tears down, so error paths need no explicit rollback. With
+	# a caller's handle the replacement is part of the caller's transaction,
+	# which the caller commits.
+	owned = handle == None
+	if owned:
+		handle = mochi.db.transaction()
 	row_remove("view_fields", "crm=?", [crm_id], handle)
 	row_remove("view_classes", "crm=?", [crm_id], handle)
 	row_remove("views", "crm=?", [crm_id], handle)
@@ -1177,12 +1929,66 @@ def design_replace(crm_id, data, lang, template_id):
 		if row["id"] not in keep:
 			row_remove("classes", "crm=? and id=?", [crm_id, row["id"]], handle)
 	apply_template(crm_id, data, lang, template_id, handle)
-	handle.commit()
+	if owned:
+		handle.commit()
+
+# The values a field's type, a view's type and a view's sort direction may
+# take: the single-item actions refuse anything else, and an imported design is
+# held to the same sets (design_invalid).
+FIELD_TYPES = ["text", "number", "date", "enumerated", "user", "object", "checkbox", "checklist"]
+VIEW_TYPES = ["board", "list"]
+VIEW_DIRECTIONS = ["asc", "desc"]
+
+# Every view attribute besides its name a view/create or view/update takes. The
+# action, its forward and the owner's helpers read this list, so a new
+# attribute cannot reach one path and not the other.
+VIEW_ATTRIBUTES = ["viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "classes", "border", "show"]
+
+# The columns of its own a list view may draw besides its fields (views.show),
+# by the names the clients use for them.
+VIEW_SHOW = ["class", "id"]
+
+# view_show(value) -> the show list a view's show attribute holds, as stored
+# (VIEW_SHOW's names, comma-separated, each once), or None for a value that is
+# not one: text naming anything else.
+def view_show(value):
+	if value == None or value == "":
+		return ""
+	if type(value) != "string":
+		return None
+	names = [name.strip() for name in value.split(",") if name.strip()]
+	for name in names:
+		if name not in VIEW_SHOW:
+			return None
+	return ",".join([name for name in VIEW_SHOW if name in names])
+
+# design_id: is value an id the design editor could have produced? Ids are
+# URL segments and members of the comma-separated view lists, so only what a
+# structural id may hold is admissible (structural_valid): anything else breaks
+# a route or a list.
+def design_id(value):
+	return structural_valid(value)
+
+# design_integer: an absent or integer attribute. A string in an integer
+# column lands by affinity or aborts the replace mid-transaction.
+def design_integer(value):
+	return value == None or type(value) == "int"
+
+# design_text: an absent or string attribute. A list or dict in a text column
+# is refused by the database part-way through the replacement.
+def design_text(value):
+	return value == None or type(value) == "string"
+
+# design_member: an absent attribute, or one of the values allowed.
+def design_member(value, allowed):
+	return value == None or (type(value) == "string" and value in allowed)
 
 # A design is arbitrary user-supplied JSON, and apply_template indexes into it
 # by shape - classes and views as lists, hierarchy, fields and options as dicts
 # keyed by class - so the wrong shape raises part-way through the replacement.
-# Returns an error key, or None when the design can be applied.
+# Each attribute is held to its type, and an enumerated one to the values the
+# single-item actions allow. Returns an error key, or None when the design can
+# be applied.
 def design_invalid(data):
 	if type(data) != "dict":
 		return "errors.invalid_design"
@@ -1192,17 +1998,30 @@ def design_invalid(data):
 		if type(data.get(key, {})) != "dict":
 			return "errors.invalid_design"
 	for c in data.get("classes", []):
-		if type(c) != "dict" or type(c.get("id")) != "string" or type(c.get("name")) != "string":
+		if type(c) != "dict" or not design_id(c.get("id")) or type(c.get("name")) != "string":
+			return "errors.invalid_design"
+		if not design_integer(c.get("rank")) or not design_text(c.get("title")):
 			return "errors.invalid_design"
 	for parents in data.get("hierarchy", {}).values():
 		if type(parents) not in ["list", "tuple"]:
 			return "errors.invalid_design"
+		for parent in parents:
+			if type(parent) != "string":
+				return "errors.invalid_design"
 	for fields in data.get("fields", {}).values():
 		if type(fields) not in ["list", "tuple"]:
 			return "errors.invalid_design"
 		for f in fields:
-			if type(f) != "dict" or type(f.get("id")) != "string" or type(f.get("name")) != "string":
+			if type(f) != "dict" or not design_id(f.get("id")) or type(f.get("name")) != "string":
 				return "errors.invalid_design"
+			if not design_member(f.get("fieldtype"), FIELD_TYPES):
+				return "errors.invalid_design"
+			for key in ["rank", "multi", "card", "rows", "minlength", "maxlength"]:
+				if not design_integer(f.get(key)):
+					return "errors.invalid_design"
+			for key in ["flags", "position", "min", "max", "pattern", "prefix", "suffix", "format"]:
+				if not design_text(f.get(key)):
+					return "errors.invalid_design"
 	for class_options in data.get("options", {}).values():
 		if type(class_options) != "dict":
 			return "errors.invalid_design"
@@ -1210,14 +2029,25 @@ def design_invalid(data):
 			if type(field_options) not in ["list", "tuple"]:
 				return "errors.invalid_design"
 			for opt in field_options:
-				if type(opt) != "dict" or type(opt.get("id")) != "string" or type(opt.get("name")) != "string":
+				if type(opt) != "dict" or not design_id(opt.get("id")) or type(opt.get("name")) != "string":
+					return "errors.invalid_design"
+				if not design_integer(opt.get("rank")) or not design_text(opt.get("colour")) or not design_text(opt.get("icon")):
 					return "errors.invalid_design"
 	for v in data.get("views", []):
-		if type(v) != "dict" or type(v.get("id")) != "string" or type(v.get("name")) != "string":
+		if type(v) != "dict" or not design_id(v.get("id")) or type(v.get("name")) != "string":
 			return "errors.invalid_design"
+		if not design_integer(v.get("rank")):
+			return "errors.invalid_design"
+		if not design_member(v.get("viewtype"), VIEW_TYPES) or not design_member(v.get("direction"), VIEW_DIRECTIONS):
+			return "errors.invalid_design"
+		for key in ["filter", "columns", "rows", "sort", "border"]:
+			if not design_text(v.get(key)):
+				return "errors.invalid_design"
 		if type(v.get("classes", [])) not in ["list", "tuple"]:
 			return "errors.invalid_design"
 		if type(v.get("fields", "")) != "string":
+			return "errors.invalid_design"
+		if view_show(v.get("show")) == None:
 			return "errors.invalid_design"
 	return None
 
@@ -1331,19 +2161,26 @@ def action_design_import(a):
 	# Update template tracking
 	row_set("crms", "id=?", [crm_id], {"template": template_id, "template_version": template_version})
 
+	# Every class, field, option, rule and view was rewritten, and what the new
+	# design dropped is gone: subscribers pull the CRM afresh, which prunes what
+	# their copies still hold of the old one (event_design_replace).
+	broadcast_event(crm_id, "design/replace", {"crm": crm_id})
+
 	return {"data": {"success": True}}
 
-# Collect an object's (or, with kind "comment", a comment's) attachments with
-# base64-encoded file bytes for a data export. attachment_data pulls remote
+# Collect an object's (or, with kind "comment", a comment's) attachments for a
+# data export: an archive entry each, named in the manifest with the size it
+# holds, which the import holds the entry to. attachment_entry pulls remote
 # bytes over P2P for subscribed crms. An attachment whose bytes cannot be read
-# (deleted file, unreachable owner) is skipped rather than failing the whole
-# export.
-def export_attachments(object_id, crm_id, frm, entries, kind="object"):
+# (deleted file, unreachable owner) is left out rather than failing the whole
+# export, and listed in skipped, which the manifest carries.
+def export_attachments(object_id, crm_id, frm, entries, skipped, kind="object"):
 	result = []
 	for att in attachment_list(object_id, crm_id, kind) or []:
 		name = "files/" + att["id"]
 		entry = attachment_entry(att["id"], name, frm)
 		if entry == None:
+			skipped.append({"id": att["id"], "name": att["name"], "object": object_id, "kind": kind})
 			continue
 		entries.append(entry)
 		result.append({
@@ -1352,12 +2189,15 @@ def export_attachments(object_id, crm_id, frm, entries, kind="object"):
 			"caption": att.get("caption", ""),
 			"description": att.get("description", ""),
 			"entry": name,
+			"size": att.get("size", 0),
 		})
 	return result
 
 # Warm the local attachment cache before a data export: a remote crm pulls bytes
 # over P2P on first use and a large one cannot fetch them all in one action.
-# Runs up to 20 seconds and reports how many remain; callers loop until zero.
+# Runs up to 20 seconds and reports how many remain, and how many of those it
+# tried it could not fetch (failed), which the export will leave out; callers
+# loop until none remain.
 def action_data_export_warm(a):
 
 	crm_id, crm = require_crm(a, "view")
@@ -1373,16 +2213,19 @@ def action_data_export_warm(a):
 				identifiers.append(att["id"])
 
 	start = mochi.time.now()
+	failed = 0
 	for i, identifier in enumerate(identifiers):
 		# Under the Android client's 30-second read timeout.
 		if mochi.time.now() - start > 20:
-			return {"data": {"attachments": len(identifiers), "remaining": len(identifiers) - i}}
-		attachment_fetch(identifier, a.user.identity.id)
+			return {"data": {"attachments": len(identifiers), "remaining": len(identifiers) - i, "failed": failed}}
+		if not attachment_fetch(identifier, a.user.identity.id):
+			failed += 1
 
-	return {"data": {"attachments": len(identifiers), "remaining": 0}}
+	return {"data": {"attachments": len(identifiers), "remaining": 0, "failed": failed}}
 
-# Export the crm as format 2 JSON with a design snapshot, so the file reproduces
-# the crm on any instance: metadata, objects and values, comments, attachments,
+# Export the crm as a format 3 archive: a manifest.json holding a design
+# snapshot and the data, with each attachment's bytes as an entry beside it, so
+# the file reproduces the crm on any instance: metadata, objects and values, comments, attachments,
 # activity and links, by rank. Watchers are per-user and excluded; objects whose
 # parent is missing locally are pruned with their links so the file passes its
 # own import.
@@ -1397,8 +2240,9 @@ def action_data_export(a):
 	# Values are filtered against the design snapshot: orphan rows for a removed
 	# field would fail the file's own import. Attachment bytes travel as archive
 	# entries, not inline base64, so no export holds every attachment in memory at
-	# once.
+	# once. An attachment whose bytes could not be read is named in skipped.
 	entries = []
+	skipped = []
 
 	design = design_export(crm_id)
 	declared = {}
@@ -1406,7 +2250,7 @@ def action_data_export(a):
 		for f in class_fields:
 			declared[class_id + "/" + f["id"]] = True
 
-	rows = mochi.db.rows("select id, class, parent, created, updated from objects where crm=? order by rank, id", crm_id) or []
+	rows = mochi.db.rows("select id, class, parent, created, updated from objects where crm=? order by rank, created desc, id desc", crm_id) or []
 
 	# Prune orphans: an object whose parent has no local row is unreachable in
 	# the app and would fail the file's own import validation. Repeat so a
@@ -1422,6 +2266,10 @@ def action_data_export(a):
 				changed = True
 		if not changed:
 			break
+	# An object whose chain of parents comes back on itself is as unreachable,
+	# and the import refuses the loop.
+	for id in parent_loops({row["id"]: row["parent"] for row in rows if row["id"] in present}):
+		present.pop(id)
 
 	# Values, comments and activity for every exported object at once, rather
 	# than three queries per object.
@@ -1456,6 +2304,11 @@ def action_data_export(a):
 		if values:
 			object["values"] = values
 		comments = []
+		# A reply names another comment of the object, as the import requires; a
+		# parent the object does not hold, or a chain of parents that loops, is
+		# left off and the comment exported at the top.
+		threads = {c["id"]: c["parent"] for c in comments_map.get(row["id"], [])}
+		looped = parent_loops(threads)
 		for c in comments_map.get(row["id"], []):
 			comment = {
 				"id": c["id"],
@@ -1464,17 +2317,17 @@ def action_data_export(a):
 				"content": c["content"],
 				"created": c["created"],
 			}
-			if c["parent"]:
+			if c["parent"] and c["parent"] in threads and c["id"] not in looped:
 				comment["parent"] = c["parent"]
 			if c["edited"]:
 				comment["edited"] = c["edited"]
-			attachments = export_attachments(c["id"], crm_id, a.user.identity.id, entries, "comment")
+			attachments = export_attachments(c["id"], crm_id, a.user.identity.id, entries, skipped, "comment")
 			if attachments:
 				comment["attachments"] = attachments
 			comments.append(comment)
 		if comments:
 			object["comments"] = comments
-		attachments = export_attachments(row["id"], crm_id, a.user.identity.id, entries)
+		attachments = export_attachments(row["id"], crm_id, a.user.identity.id, entries, skipped)
 		if attachments:
 			object["attachments"] = attachments
 		activity = []
@@ -1510,6 +2363,11 @@ def action_data_export(a):
 	}
 	if links:
 		result["links"] = links
+	# What the file lacks: each attachment whose bytes could not be read, by its
+	# id, name and the object or comment it belongs to. The response is the
+	# archive itself, so the warm-up's failed count is what a client can show.
+	if skipped:
+		result["skipped"] = skipped
 
 	# Built in cache and deleted once served: an export is a download, not stored
 	# state, and cache resolves for the requesting user where file storage reads as
@@ -1522,38 +2380,53 @@ def action_data_export(a):
 	mochi.cache.delete(archive)
 
 # Validate and decode a container's attachment list in place for an import:
-# each entry must be a dict with a name and base64 data, and "data" is
-# replaced with the decoded bytes so the write phase never re-decodes.
-# Returns False on any invalid entry.
-def import_attachments_decode(container):
+# each entry must be a dict with a name and either an archive entry or base64
+# data. An entry must be one the archive holds (listing, {name: size}), at the
+# size the manifest records for it when it records one, and no larger than the
+# platform stores as one object; its size is kept on the entry, so staging
+# holds the extraction to it. Inline data is replaced with the decoded bytes so
+# the write phase never re-decodes. Returns None, or (status, key, arguments)
+# for the first entry the import refuses.
+def import_attachments_decode(container, archive, listing):
 	attachments = container.get("attachments") or []
 	if type(attachments) != "list":
-		return False
+		return (400, "errors.invalid_data", {})
 	for att in attachments:
-		if type(att) != "dict" or not att.get("name"):
-			return False
+		if type(att) != "dict" or type(att.get("name")) != "string" or not att["name"]:
+			return (400, "errors.invalid_data", {})
 		# Format 3 names an entry in the archive; the bytes go straight from
 		# there to their resting place and are never a value here. Format 2
 		# carried them base64-encoded inline, and still imports.
-		if type(att.get("entry")) == "string":
+		entry = att.get("entry")
+		if entry != None:
+			if type(entry) != "string":
+				return (400, "errors.invalid_data", {})
+			if not archive or entry not in listing:
+				return (400, "errors.import_attachment_damaged", {"name": attachment_name(att["name"])})
+			size = att.get("size")
+			if size != None and (type(size) != "int" or size != listing[entry]):
+				return (400, "errors.import_attachment_damaged", {"name": attachment_name(att["name"])})
+			if listing[entry] > mochi.file.maximum():
+				return (400, "errors.data_too_large", {})
+			att["size"] = listing[entry]
 			continue
 		if type(att.get("data")) != "string":
-			return False
+			return (400, "errors.invalid_data", {})
 		data = mochi.decode.base64(att["data"])
 		if data == None:
-			return False
+			return (400, "errors.invalid_data", {})
 		att["data"] = data
-	return True
+	return None
 
-# Remove staged archives an earlier import abandoned: Starlark has no finally,
-# so a later import collects rather than each exit deleting. Anything over an
-# hour old has no writer - no handler outlives the Starlark time limit.
 def import_discard(archive):
 	"""Remove a staged import upload, if one was staged. The JSON path passes ""
 	and every refusal below can call this without knowing which path it took."""
 	if archive:
 		mochi.file.delete(archive)
 
+# Remove staged archives an earlier import abandoned: Starlark has no finally,
+# so a later import collects rather than each exit deleting. Anything over an
+# hour old has no writer - no handler outlives the Starlark time limit.
 def import_staging_sweep():
 	if not mochi.file.exists("imports"):
 		return
@@ -1565,29 +2438,163 @@ def import_staging_sweep():
 		if age != None and age > 3600:
 			mochi.file.delete("imports/" + name)
 
-# Store one imported attachment of object_id, a thing of that kind, returning
-# whether it landed. Format 3 streams from the archive, format 2 has the bytes
-# in hand; an entry missing from the archive stores nothing and must not be
-# counted. The file nests a comment's attachments in the comment, which is how
-# the caller knows the kind.
-def import_attachment_store(archive, object_id, att, kind="object"):
-	if archive and type(att.get("entry")) == "string":
-		return attachment_extract(archive, att["entry"], object_id, att["name"],
-			att.get("content_type") or "", att.get("caption") or "", att.get("description") or "", kind=kind) != None
-	if att.get("data") != None:
-		attachment_create(object_id, att["name"], att["data"], att.get("content_type") or "",
-			att.get("caption") or "", att.get("description") or "", kind=kind)
-		return True
-	return False
+# Put down the file of one imported attachment, recording no row, and answer
+# what attachment_insert records for it, or None. Format 3 streams from the
+# archive, held to the size import_attachments_decode settled; format 2 has the
+# bytes in hand.
+def import_attachment_stage(archive, att):
+	if type(att.get("entry")) == "string":
+		return attachment_unpack(archive, att["entry"], att["name"], att.get("content_type") or "", att["size"])
+	return attachment_stage(att["name"], att["data"], att.get("content_type") or "")
 
-# Import a data/export snapshot. Objects and comments get fresh ids with in-file
-# references remapped, so importing twice creates two copies; objects append
-# below existing ones in file order. The design must already hold every class
-# and field the file references (apply its embedded design via design/import
-# first; a "design" key is ignored here). Everything is validated before
-# anything is written. A comment's author is kept when it is a well-formed
-# identity id, since it decides who may edit or delete the comment; anything
-# else is attributed to the importer. The name is display-only.
+# storage_remaining() -> the bytes left to the account to store, or None from a
+# core that cannot say. Development value "storage/remaining" sets it, so a
+# flow holds an import to a quota no account here is near.
+def storage_remaining():
+	remaining = development("storage/remaining", -1)
+	if remaining >= 0:
+		return remaining
+	return mochi.file.remaining() if hasattr(mochi.file, "remaining") else None
+
+# import_attachment_size(att) -> the bytes one imported attachment's file takes:
+# the size import_check settled for its archive entry, or a format 2 file's
+# decoded bytes.
+def import_attachment_size(att):
+	if type(att.get("entry")) == "string":
+		size = att.get("size")
+		return size if type(size) == "int" and size > 0 else 0
+	if att.get("data") != None:
+		return len(att["data"])
+	return 0
+
+# parent_loops(parents) -> {id: True} for every id of parents ({id: parent})
+# whose chain of parents, followed within parents, comes back to an id it has
+# already passed instead of reaching the top; a chain that leaves parents ends
+# there. An object or comment in such a chain is in no tree, and deleting it
+# would walk the loop.
+def parent_loops(parents):
+	looped = {}
+	settled = {}
+	for start in parents:
+		path = []
+		seen = {}
+		current = start
+		loop = False
+		for _ in range(len(parents) + 1):
+			if not current or current not in parents or current in settled:
+				break
+			if current in looped or current in seen:
+				loop = True
+				break
+			seen[current] = True
+			path.append(current)
+			current = parents[current]
+		for id in path:
+			if loop:
+				looped[id] = True
+			else:
+				settled[id] = True
+	return looped
+
+# import_check(crm_id, objects, links, classes, hierarchy, archive, listing)
+# -> None, or (status, key, arguments) for the first thing the import
+# refuses. Every value the write phase binds or indexes is checked for its type
+# here, so nothing the file holds can abort the write part-way. An object's
+# parent is another object of the file or one the CRM holds, a comment's parent
+# another comment of the same object, and neither chain of parents may loop.
+def import_check(crm_id, objects, links, classes, hierarchy, archive, listing):
+	invalid = (400, "errors.invalid_data", {})
+	imported = {}
+	parents = {}
+	for o in objects:
+		if type(o) != "dict" or type(o.get("id")) != "string" or not o["id"] or type(o.get("class")) != "string" or not o["class"]:
+			return invalid
+		parent = o.get("parent") or ""
+		if o["id"] in imported or type(parent) != "string":
+			return invalid
+		imported[o["id"]] = o["class"]
+		parents[o["id"]] = parent
+	if parent_loops(parents):
+		return (400, "errors.cannot_set_parent_would_create_a_cycle", {})
+	for o in objects:
+		if o["class"] not in classes:
+			return (400, "errors.unknown_class", {"name": o["class"]})
+		parent = parents[o["id"]]
+		parent_class = ""
+		if parent:
+			if parent in imported:
+				parent_class = imported[parent]
+			else:
+				row = mochi.db.row("select class from objects where id=? and crm=?", parent, crm_id)
+				if not row:
+					return (404, "errors.parent_object_not_found", {})
+				parent_class = row["class"]
+		if (o["class"] + "/" + parent_class) not in hierarchy:
+			return (400, "errors.hierarchy_disallowed", {})
+		values = o.get("values") or {}
+		if type(values) != "dict":
+			return invalid
+		for field, value in values.items():
+			if type(field) != "string" or type(value) not in ["string", "int", "float", "bool"]:
+				return invalid
+		comments = o.get("comments") or []
+		if type(comments) != "list":
+			return invalid
+		threads = {}
+		for c in comments:
+			if type(c) != "dict" or type(c.get("content")) != "string" or not c["content"]:
+				return invalid
+			for key in ["id", "parent", "name"]:
+				if c.get(key) != None and type(c[key]) != "string":
+					return invalid
+			if c.get("id"):
+				if c["id"] in threads:
+					return invalid
+				threads[c["id"]] = c.get("parent") or ""
+			problem = import_attachments_decode(c, archive, listing)
+			if problem:
+				return problem
+		for c in comments:
+			if c.get("parent") and c["parent"] not in threads:
+				return (400, "errors.parent_comment_not_found", {})
+		if parent_loops(threads):
+			return (400, "errors.cannot_set_parent_would_create_a_cycle", {})
+		problem = import_attachments_decode(o, archive, listing)
+		if problem:
+			return problem
+		activity = o.get("activity") or []
+		if type(activity) != "list":
+			return invalid
+		for act in activity:
+			if type(act) != "dict" or type(act.get("action")) != "string" or not act["action"]:
+				return invalid
+			if act.get("user") != None and type(act["user"]) != "string":
+				return invalid
+			for key in ["field", "oldvalue", "newvalue"]:
+				if act.get(key) != None and type(act[key]) not in ["string", "int", "float", "bool"]:
+					return invalid
+	for l in links:
+		if type(l) != "dict" or type(l.get("source")) != "string" or not l["source"] or type(l.get("target")) != "string" or not l["target"]:
+			return invalid
+		if type(l.get("linktype")) != "string" or l["linktype"] not in LINK_TYPES:
+			return (400, "errors.invalid_link", {})
+		for end in [l["source"], l["target"]]:
+			if end not in imported and not mochi.db.exists("select 1 from objects where id=? and crm=?", end, crm_id):
+				return (400, "errors.invalid_link", {})
+	return None
+
+# import_refuse(a, archive, staged, problem) answers a refused import with its
+# translated error, after removing the upload and every attachment file staged
+# for it so far (staged, file names).
+def import_refuse(a, archive, staged, problem):
+	for file in staged:
+		mochi.file.delete(file)
+	import_discard(archive)
+	a.error.label(problem[0], problem[1], **problem[2])
+
+# A comment's author is kept when it is a well-formed identity id, since it
+# decides who may edit or delete the comment; anything else is attributed to
+# the importer. The name is display-only.
 def import_author(value, importer):
 	return value if type(value) == "string" and mochi.text.valid(value, "entity") else importer
 
@@ -1617,6 +2624,13 @@ def import_design(crm_id, design):
 		hierarchy[h["class"] + "/" + h["parent"]] = True
 	return classes, fields, hierarchy
 
+# Import a data/export snapshot. Objects and comments get fresh ids with in-file
+# references remapped, so importing twice creates two copies; objects append
+# below existing ones in file order. With design set, the file's own design
+# replaces the CRM's; otherwise the design must already hold every class the
+# file references. Everything is validated before anything is written, the
+# attachment files are put down next, and the design and every row are then
+# written in one transaction.
 def action_data_import(a):
 
 	crm_id = resolve_crm(a)
@@ -1642,6 +2656,9 @@ def action_data_import(a):
 	# find the manifest would undo what the container is for. A format 2 file
 	# is JSON all through and is read as before.
 	archive = ""
+	maximum = development("imports/maximum", IMPORT_MAXIMUM)
+	# Each archive entry's uncompressed size, by name, as the archive declares it.
+	listing = {}
 	data_string = a.input("data")
 	if not data_string and a.files("file"):
 		import_staging_sweep()
@@ -1650,28 +2667,36 @@ def action_data_import(a):
 		entries = mochi.archive.list(staged)
 		if entries != None:
 			archive = staged
+			for entry in entries:
+				if type(entry.get("name")) == "string" and type(entry.get("size")) == "int":
+					listing[entry["name"]] = entry["size"]
 			# Check the declared uncompressed size from archive.list before reading: a
 			# bound applied after archive.read has already materialised the string.
-			for entry in entries:
-				if entry.get("name") == "manifest.json" and entry.get("size", 0) > IMPORT_MAXIMUM:
-					import_discard(archive)
-					a.error.label(400, "errors.data_too_large")
-					return
+			if listing.get("manifest.json", 0) > maximum:
+				import_discard(archive)
+				a.error.label(400, "errors.data_too_large")
+				return
 			data_string = str(mochi.archive.read(staged, "manifest.json") or "")
 		else:
-			data_string = str(mochi.file.read(staged) or "")
+			# A format 2 file is read whole, so it is held to the same bound,
+			# checked against the file on disk before any of it is read.
+			content = mochi.file.read(staged, maximum=maximum)
 			mochi.file.delete(staged)
+			if content == None:
+				a.error.label(400, "errors.data_too_large")
+				return
+			data_string = str(content)
 	if not data_string:
+		import_discard(archive)
 		a.error.label(400, "errors.data_is_required")
 		return
-	if len(data_string) > IMPORT_MAXIMUM:
+	if len(data_string) > maximum:
 		import_discard(archive)
 		a.error.label(400, "errors.data_too_large")
 		return
 	data = json.decode(data_string, None)
 	if type(data) != "dict":
-		if archive:
-			mochi.file.delete(archive)
+		import_discard(archive)
 		a.error.label(400, "errors.invalid_data")
 		return
 
@@ -1683,20 +2708,17 @@ def action_data_import(a):
 	if a.input("design") and type(data.get("design")) == "dict":
 		problem = design_invalid(data["design"])
 		if problem:
-			if archive:
-				mochi.file.delete(archive)
+			import_discard(archive)
 			a.error.label(400, problem)
 			return
 		dangling = design_references_missing(data["design"])
 		if dangling:
-			if archive:
-				mochi.file.delete(archive)
+			import_discard(archive)
 			a.error.label(400, "errors.design_reference_unknown", references=", ".join(dangling))
 			return
 		missing = design_classes_missing(crm_id, data["design"])
 		if missing:
-			if archive:
-				mochi.file.delete(archive)
+			import_discard(archive)
 			a.error.label(400, "errors.design_class_in_use", classes=", ".join(missing))
 			return
 		design = data["design"]
@@ -1716,83 +2738,41 @@ def action_data_import(a):
 	# being applied, else the current one.
 	classes, fields, hierarchy = import_design(crm_id, design)
 
-	# File-local object ids, for remapping and parent class lookups
-	imported = {}
-	for o in objects:
-		if type(o) != "dict" or not o.get("id") or not o.get("class"):
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		imported[o["id"]] = o["class"]
-
 	# Validate everything before writing anything
-	for o in objects:
-		if o["class"] not in classes:
-			import_discard(archive)
-			a.error.label(400, "errors.unknown_class", name=o["class"])
-			return
-		parent = o.get("parent") or ""
-		parent_class = ""
-		if parent:
-			if parent in imported:
-				parent_class = imported[parent]
-			else:
-				row = mochi.db.row("select class from objects where id=? and crm=?", parent, crm_id)
-				if not row:
-					import_discard(archive)
-					a.error.label(404, "errors.parent_object_not_found")
-					return
-				parent_class = row["class"]
-		if (o["class"] + "/" + parent_class) not in hierarchy:
-			import_discard(archive)
-			a.error.label(400, "errors.hierarchy_disallowed")
-			return
-		values = o.get("values") or {}
-		if type(values) != "dict":
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		comments = o.get("comments") or []
-		if type(comments) != "list":
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		for c in comments:
-			if type(c) != "dict" or not c.get("content"):
-				import_discard(archive)
-				a.error.label(400, "errors.invalid_data")
-				return
-			if not import_attachments_decode(c):
-				import_discard(archive)
-				a.error.label(400, "errors.invalid_data")
-				return
-		if not import_attachments_decode(o):
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		activity = o.get("activity") or []
-		if type(activity) != "list":
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		for act in activity:
-			if type(act) != "dict" or not act.get("action"):
-				import_discard(archive)
-				a.error.label(400, "errors.invalid_data")
-				return
-	for l in links:
-		if type(l) != "dict" or not l.get("source") or not l.get("target") or not l.get("linktype"):
-			import_discard(archive)
-			a.error.label(400, "errors.invalid_data")
-			return
-		for end in [l["source"], l["target"]]:
-			if end not in imported and not mochi.db.exists("select 1 from objects where id=? and crm=?", end, crm_id):
-				import_discard(archive)
-				a.error.label(400, "errors.invalid_link")
-				return
+	problem = import_check(crm_id, objects, links, classes, hierarchy, archive, listing)
+	if problem:
+		import_refuse(a, archive, [], problem)
+		return
 
-	if design != None:
-		design_replace(crm_id, design, user_language(a), "")
+	# The attachments' files, against the storage left to the account they go
+	# to: a store the quota refuses part-way would end the handler. A core
+	# before mochi.file.remaining leaves that to the store.
+	remaining = storage_remaining()
+	if remaining != None:
+		needed = 0
+		for o in objects:
+			for container in (o.get("comments") or []) + [o]:
+				for att in container.get("attachments") or []:
+					needed += import_attachment_size(att)
+		if needed > remaining:
+			import_refuse(a, archive, [], (413, "errors.import_storage_full", {}))
+			return
+
+	# Every attachment's file goes down first, each held to its size; one that
+	# does not arrive whole refuses the import, and the files staged before it
+	# go with the upload. A store that fails outright aborts the action, and
+	# the files staged so far, which no row names, are the orphan sweep's
+	# (attachment_sweep). Each attachment keeps what it staged, for its row.
+	staged = []
+	for o in objects:
+		for container in (o.get("comments") or []) + [o]:
+			for att in container.get("attachments") or []:
+				stage = import_attachment_stage(archive, att)
+				if not stage:
+					import_refuse(a, archive, staged, (400, "errors.data_too_large", {}) if att.get("data") != None else (400, "errors.import_attachment_damaged", {"name": attachment_name(att["name"])}))
+					return
+				staged.append(attachment_filename(stage["id"], stage["name"]))
+				att["staged"] = stage
 
 	now = mochi.time.now()
 	user = a.user.identity.id
@@ -1803,26 +2783,45 @@ def action_data_import(a):
 	for o in objects:
 		remap[o["id"]] = mochi.uid()
 
-	# Append below the crm-wide maximum rank, in file order (see rank_after_all)
-	row = mochi.db.row("select max(rank) as r from objects where crm=?", crm_id)
+	# The design replacement and every row of the import go through one
+	# transaction, committed once at the end, so the import lands whole or not
+	# at all: an abort part-way rolls everything back, the design included. It
+	# holds the database's write lock throughout, so a move or a create during
+	# the import cannot mint a key the import also writes; the objects append
+	# below the crm-wide maximum key, in file order (see rank_after_all). Every
+	# read and write until the commit goes through the handle.
+	lang = user_language(a)
+	handle = mochi.db.transaction()
+	if design != None:
+		design_replace(crm_id, design, lang, "", handle)
+	row = handle.row("select max(rank) as r from objects where crm=?", crm_id)
 	previous = row["r"] if (row and row["r"]) else None
+	for o in objects:
+		parent = o.get("parent") or ""
+		previous = rank_between(previous, None)
+		created = safe_int(o.get("created")) or now
+		updated = safe_int(o.get("updated")) or now
+		row_merge("objects", ["id"], {"id": remap[o["id"]], "crm": crm_id, "class": o["class"], "parent": remap.get(parent, parent), "rank": previous, "created": created, "updated": updated}, handle)
 
 	comment_count = 0
 	attachment_count = 0
 	for o in objects:
 		object_id = remap[o["id"]]
-		parent = o.get("parent") or ""
-		parent = remap.get(parent, parent)
-		previous = rank_between(previous, None)
-		created = safe_int(o.get("created")) or now
-		updated = safe_int(o.get("updated")) or now
-		row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": o["class"], "parent": parent, "rank": previous, "created": created, "updated": updated})
 		# Values for fields the design doesn't declare are skipped, not
 		# rejected: older exports can carry orphan values from fields that
 		# were later removed from the design, and the app never renders them.
+		# A value its field cannot hold, by the rule the value actions apply
+		# (validate_field_value, read through handle, which holds the design
+		# just applied), is dropped the same way: an option since removed or a
+		# number past a limit set later would otherwise stop a backup restoring.
 		for field, value in (o.get("values") or {}).items():
-			if value != "" and (o["class"] + "/" + field) in fields:
-				row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": str(value)})
+			if type(value) in ("int", "float"):
+				value = str(value)
+			if type(value) != "string" or value == "" or (o["class"] + "/" + field) not in fields:
+				continue
+			if check_length(value, 50000) or validate_field_value(crm_id, o["class"], field, value, handle) != None:
+				continue
+			row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle)
 		file_comments = o.get("comments") or []
 		comment_ids = []
 		comment_remap = {}
@@ -1833,43 +2832,56 @@ def action_data_import(a):
 				comment_remap[c["id"]] = comment_id
 		for i, c in enumerate(file_comments):
 			comment_parent = comment_remap.get(c.get("parent") or "", "")
-			row_merge("comments", ["id"], {"id": comment_ids[i], "object": object_id, "parent": comment_parent, "author": import_author(c.get("author"), user), "name": c.get("name") or a.user.identity.name, "content": str(c["content"]), "created": safe_int(c.get("created")) or now, "edited": safe_int(c.get("edited"))})
+			row_merge("comments", ["id"], {"id": comment_ids[i], "object": object_id, "parent": comment_parent, "author": import_author(c.get("author"), user), "name": c.get("name") or a.user.identity.name, "content": c["content"], "created": safe_int(c.get("created")) or now, "edited": safe_int(c.get("edited"))}, handle)
 			comment_count += 1
-			for att in sequence(c.get("attachments")):
-				if import_attachment_store(archive, comment_ids[i], att, "comment"):
-					attachment_count += 1
-		for att in (o.get("attachments") or []):
-			if import_attachment_store(archive, object_id, att):
+			for att in c.get("attachments") or []:
+				attachment_insert(handle, comment_ids[i], att["staged"], att.get("caption") or "", att.get("description") or "", "comment")
 				attachment_count += 1
+		for att in o.get("attachments") or []:
+			attachment_insert(handle, object_id, att["staged"], att.get("caption") or "", att.get("description") or "")
+			attachment_count += 1
 		file_activity = o.get("activity") or []
 		if file_activity:
 			for act in file_activity:
-				mochi.db.execute(
+				handle.execute(
 					"insert into activity (id, object, user, action, field, oldvalue, newvalue, created) values (?, ?, ?, ?, ?, ?, ?, ?)",
-					mochi.uid(), object_id, act.get("user") or user, str(act["action"]), str(act.get("field") or ""), str(act.get("oldvalue") or ""), str(act.get("newvalue") or ""), safe_int(act.get("created")) or now
+					mochi.uid(), object_id, act.get("user") or user, act["action"], str(act.get("field") or ""), str(act.get("oldvalue") or ""), str(act.get("newvalue") or ""), safe_int(act.get("created")) or now
 				)
 		else:
-			mochi.db.execute(
+			handle.execute(
 				"insert into activity (id, object, user, action, field, oldvalue, newvalue, created) values (?, ?, ?, 'created', '', '', '', ?)",
 				mochi.uid(), object_id, user, now
 			)
 
+	# Both ends in this CRM, read through the transaction: an end the file
+	# names is one of the objects just written, and one it does not was
+	# checked above but may have been deleted since.
 	for l in links:
 		source = remap.get(l["source"], l["source"])
 		target = remap.get(l["target"], l["target"])
-		if not link_endpoints_bound(crm_id, source, target):
+		if not handle.exists("select 1 from objects where id=? and crm=?", source, crm_id) or not handle.exists("select 1 from objects where id=? and crm=?", target, crm_id):
 			continue
-		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": source, "target": target, "linktype": str(l["linktype"]), "created": safe_int(l.get("created")) or now})
+		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": source, "target": target, "linktype": l["linktype"], "created": safe_int(l.get("created")) or now}, handle)
 
-	if archive:
-		mochi.file.delete(archive)
+	row_set("crms", "id=?", [crm_id], {"updated": now}, handle)
+	handle.commit()
 
-	row_set("crms", "id=?", [crm_id], {"updated": now})
+	import_discard(archive)
 
-	# Push a full snapshot to every subscriber - event_sync_batch applies it
-	# idempotently, so this replaces per-record broadcasts for bulk changes
-	for s in mochi.db.rows("select id from subscribers where crm=?", crm_id) or []:
-		send_crm_data(crm_id, s["id"])
+	# Subscribers are told once the import has committed. A design the import
+	# applied may have dropped classes, fields, options or views, which a sync
+	# batch only adds to: they pull the CRM afresh instead, which prunes what the
+	# old design left and brings the imported rows with it (event_design_replace).
+	# Otherwise the whole CRM is sent to each member who may still view it (the
+	# owner's own identity left out: a batch addressed to it would find no
+	# replica and unsubscribe the owner), built once for them all;
+	# event_sync_batch applies it idempotently, which replaces per-record
+	# broadcasts for a bulk change.
+	if design != None:
+		broadcast_event(crm_id, "design/replace", {"crm": crm_id})
+	else:
+		members, stale = recipients(crm_id)
+		send_crm_data(crm_id, [m["id"] for m in members or []])
 
 	return {"data": {"objects": len(objects), "comments": comment_count, "attachments": attachment_count, "links": len(links)}}
 
@@ -1906,12 +2918,24 @@ def action_crm_create(a):
 		return
 
 	description = a.input("description") or ""
+	# privacy decides whether the directory lists the CRM and nothing else;
+	# readable whether anyone may view it.
 	privacy = a.input("privacy") or "private"
 	if privacy not in ("public", "private"):
 		a.error.label(400, "errors.invalid_data")
 		return
+	readable = a.input("readable")
+	if readable == None:
+		# A client that predates readable sends none, and by public it meant
+		# anyone may view. Drop this once clients that send readable have
+		# shipped, leaving a missing readable members-only.
+		readable = "true" if privacy == "public" else "false"
+	readable = readable or "false"
+	if readable not in ("true", "false"):
+		a.error.label(400, "errors.invalid_data")
+		return
 
-	if len(description) > 10000:
+	if check_length(description, 10000):
 		a.error.label(400, "errors.description_too_long")
 		return
 
@@ -1939,11 +2963,11 @@ def action_crm_create(a):
 	# Apply CRM template
 	apply_template(entity, None, lang, "crm")
 
-	# Set up access control
+	# Set up access control: anyone may view a readable CRM and nothing more;
+	# the owner grants anything else on the Access tab.
 	resource = "crm/" + entity
-	if privacy == "public":
-		mochi.access.allow("*", resource, "view", creator)
-		mochi.access.allow("+", resource, "comment", creator)
+	if readable == "true":
+		access_ceiling("*", resource, "view", creator)
 	else:
 		mochi.access.deny("*", resource, "view", creator)
 		mochi.access.deny("+", resource, "view", creator)
@@ -1972,7 +2996,7 @@ def action_crm_get(a):
 
 	# Get all fields in one query, group by class
 	fields = {}
-	all_fields = mochi.db.rows("select class, id, name, fieldtype, flags, multi, rank, card, position, rows, min, max, pattern, minlength, maxlength from fields where crm=? order by class, rank", crm_id) or []
+	all_fields = mochi.db.rows("select " + ", ".join(FIELD_COLUMNS) + " from fields where crm=? order by class, rank", crm_id) or []
 	for f in all_fields:
 		fields.setdefault(f["class"], []).append(f)
 
@@ -1983,7 +3007,7 @@ def action_crm_get(a):
 		options.setdefault(o["class"], {}).setdefault(o["field"], []).append(o)
 
 	# Get views
-	views = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border from views where crm=? order by rank, name", crm_id) or []
+	views = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border, show from views where crm=? order by rank, id", crm_id) or []
 
 	# Batch-fetch view classes and fields
 	all_view_classes = mochi.db.rows("select view, class from view_classes where crm=?", crm_id) or []
@@ -2091,53 +3115,35 @@ def action_crm_update(a):
 	name = a.input("name")
 	description = a.input("description")
 
-	now = mochi.time.now()
+	# Every input is judged before the first write, so a refused request
+	# changes nothing that subscribers are not told of.
+	if name and not mochi.text.valid(name, "name"):
+		a.error.label(400, "errors.invalid_name")
+		return
+	if check_length(description, 10000):
+		a.error.label(400, "errors.description_too_long")
+		return
 
-	if name:
-		if not mochi.text.valid(name, "name"):
-			a.error.label(400, "errors.invalid_name")
-			return
-		row_set("crms", "id=?", [crm_id], {"name": name, "updated": now})
-		mochi.entity.update(crm_id, name=name)
-
-	if a.input("description") != None:
-		if len(description) > 10000:
-			a.error.label(400, "errors.description_too_long")
-			return
-		row_set("crms", "id=?", [crm_id], {"description": description, "updated": now})
-		mochi.entity.update(crm_id, data=description)
 	update = {"crm": crm_id}
+	changes = {}
 	if name:
-		update["name"] = name
-	if a.input("description") != None:
-		update["description"] = description
+		changes["name"] = name
+	if description != None:
+		changes["description"] = description
+	if changes:
+		update.update(changes)
+		changes["updated"] = mochi.time.now()
+		row_set("crms", "id=?", [crm_id], changes)
+	if name:
+		mochi.entity.update(crm_id, name=name)
+	if description != None:
+		mochi.entity.update(crm_id, data=description)
 	broadcast_event(crm_id, "crm/update", update)
 
 	return {"data": {"success": True}}
 
 # Force a fresh schema pull from the owner on demand; the event handlers
 # self-heal through request_resync on the next bad event.
-def action_crm_resync(a):
-	if not a.user:
-		a.error.label(401, "errors.not_logged_in")
-		return
-	crm_id = resolve_crm(a)
-	if not crm_id:
-		a.error.label(400, "errors.crm_id_required")
-		return
-	row = mochi.db.row("select id, owner from crms where id=?", crm_id)
-	if not row:
-		a.error.label(404, "errors.crm_not_found")
-		return
-	if row["owner"] != 0:
-		return {"data": {"synced": False}}
-	# Answered after the first part, as a subscribe is: each further part may
-	# take 30 seconds to arrive, past what a client waits. A continuation takes
-	# the rest, and synced says whether the first was the last. It starts at
-	# once, whatever pull is under way or ran in the last minute.
-	synced = request_resync(crm_id, False, 0, True)
-	return {"data": {"synced": synced}}
-
 # Remove every local row of a CRM with physical deletes, not tombstones: this is
 # per-host housekeeping for unsubscribe, owner delete and the owner's deleted
 # notice, and a tombstone would make a later re-subscribe skip the row. Children
@@ -2150,14 +3156,21 @@ def purge_crm(crm_id):
 	# through the comment and object rows deleted below, so clearing them
 	# afterwards finds nothing.
 	delete_crm_comment_attachments(crm_id)
-	for obj in (mochi.db.rows("select id from objects where crm=?", crm_id) or []):
-		attachment_clear(obj["id"])
+	objects = [obj["id"] for obj in (mochi.db.rows("select id from objects where crm=?", crm_id) or [])]
+	for object_id in objects:
+		attachment_clear(object_id)  # attachment-ok: callers purge a CRM its owner deleted, or a replica the CRM withdrew (sender is the CRM)
+	# The notifications about its items, which would link to a page that is
+	# gone, and those filed under the CRM itself before they were filed by item.
+	notifications_forget(objects + [crm_id])
 	# The rows go in one transaction. A part a pull applies beside the purge
 	# then lands wholly before it, and goes with the rest, or wholly after,
 	# where every row it writes needs a parent that is gone (schema_merge's
 	# guards) and is not written. Interleaved, a child landing between its own
 	# table's delete and its parent's made the parent's fail on its foreign key.
 	# The attachments a part stored after the clearing above go here too.
+	# Fault point "hold/purge": the seconds the purge waits before its
+	# transaction, so a flow lands a part of a pull there.
+	development_hold("hold/purge")
 	handle = mochi.db.transaction()
 	handle.execute("delete from holdings where crm=?", crm_id)
 	handle.execute("delete from attachments where entity!='' and ((kind='object' and object in (select id from objects where crm=?)) or (kind='comment' and object in (select c.id from comments c join objects o on o.id=c.object where o.crm=?)))", crm_id, crm_id)
@@ -2203,11 +3216,16 @@ def action_crm_delete(a):
 	# Notify subscribers that crm is being deleted (before purging the
 	# subscriber list). Send from the CRM entity so receivers can verify the
 	# sender, matching broadcast_event and the verify_subscription check.
+	# Core's replay record of each goes with their row, as on every other path
+	# a subscriber row is deleted by (subscriber_remove).
 	subscribers = mochi.db.rows("select id from subscribers where crm=?", crm_id)
 	for sub in subscribers:
 		mochi.message.send(p2p_headers(crm_id, sub["id"], "deleted"), {"crm": crm_id})
+		mochi.broadcast.subscriber.remove(crm_id, sub["id"])
 
 	purge_crm(crm_id)
+	# The CRM's access rules go with it: nothing else removes them.
+	mochi.access.clear.resource("crm/" + crm_id)
 	# Delete entity
 	mochi.entity.delete(crm_id)
 
@@ -2230,7 +3248,7 @@ def action_people_list(a):
 	subscribers = mochi.db.rows("select id, name from subscribers where crm=?", crm_id) or []
 	for sub in subscribers:
 		if sub["id"] not in people:
-			people[sub["id"]] = {"id": sub["id"], "name": sub["name"] or person_name(sub["id"])}
+			people[sub["id"]] = {"id": sub["id"], "name": sub["name"] or person_name(sub["id"], crm_id)}
 
 	# Everyone a user field of an object names, whatever the field is called
 	values = mochi.db.rows(
@@ -2240,18 +3258,31 @@ def action_people_list(a):
 	for row in values:
 		person = row["value"]
 		if person not in people and mochi.text.valid(person, "entity"):
-			people[person] = {"id": person, "name": person_name(person)}
+			people[person] = {"id": person, "name": person_name(person, crm_id)}
 
 	return {"data": {"people": list(people.values())}}
 
-# person_name(id) -> string: what a person is called, their entity's name or
-# else its fingerprint; "" for an id that names no entity.
-def person_name(id):
-	if mochi.text.valid(id, "entity"):
-		return mochi.entity.name(id) or mochi.entity.fingerprint(id)
-	if mochi.text.valid(id, "fingerprint"):
-		return mochi.entity.name(id) or id
-	return ""
+# person_name(id, crm_id="") -> string: what a person is called: their entity's
+# name, else the name the CRM's roster or their latest comment in it holds for
+# them, else their entity's fingerprint; "" for an id that names no entity.
+# Never a prefix of the id.
+def person_name(id, crm_id=""):
+	if type(id) != "string" or not id:
+		return ""
+	entity = mochi.text.valid(id, "entity")
+	if not entity and not mochi.text.valid(id, "fingerprint"):
+		return ""
+	name = mochi.entity.name(id)
+	if name:
+		return name
+	if crm_id:
+		row = mochi.db.row("select name from subscribers where crm=? and id=? and name!=''", crm_id, id)
+		if row:
+			return row["name"]
+		row = mochi.db.row("select c.name as name from comments c join objects o on o.id=c.object where o.crm=? and c.author=? and c.name!='' order by c.created desc limit 1", crm_id, id)
+		if row:
+			return row["name"]
+	return mochi.entity.fingerprint(id) if entity else id
 
 # ============================================================================
 # Access Control
@@ -2272,6 +3303,106 @@ def check_crm_access(user_id, crm_id, level):
 	if level not in levels:
 		return mochi.access.check.any(user_id, resource, ["*"])
 	return mochi.access.check.any(user_id, resource, ["*"] + levels[levels.index(level):])
+
+# access_ceiling(subject, resource, level, granter): make level the most the
+# subject may do on resource. Its rules are replaced by an allow for every
+# operation the level includes and a deny for each level above it ("none"
+# denies all four), so its own rows decide every operation before a group's,
+# "+"'s or "*"'s broader grant is reached. A group's "none" is a single "*"
+# deny instead: core takes a group's "*" deny as a veto over every group's
+# grant on the resource, where its denies of the four levels would lose to
+# another group's allow, and a member of a group the owner gave no access
+# would keep what another of their groups gives.
+def access_ceiling(subject, resource, level, granter):
+	included = ACCESS_LEVELS[ACCESS_LEVELS.index(level):] if level in ACCESS_LEVELS else []
+	if subject.startswith("@") and level == "none":
+		rules = {"*": False}
+	else:
+		rules = {op: op in included for op in ACCESS_LEVELS}
+	# In one write where core offers it, so a failure part way cannot leave the
+	# subject with some of its rules or none.
+	if hasattr(mochi.access, "replace"):
+		mochi.access.replace(subject, resource, rules, granter)
+		return
+	for op in ACCESS_LEVELS + ["*"]:
+		mochi.access.revoke(subject, resource, op)
+	for op, grant in rules.items():
+		if grant:
+			mochi.access.allow(subject, resource, op, granter)
+		else:
+			mochi.access.deny(subject, resource, op, granter)
+
+# access_veto(resource): give each group whose rules on resource allow nothing
+# the single "*" deny a group's "No access" is (access_ceiling).
+def access_veto(resource):
+	groups = {}
+	for rule in mochi.access.list.resource(resource) or []:
+		subject = rule.get("subject") or ""
+		if subject.startswith("@"):
+			groups.setdefault(subject, []).append(rule)
+	for subject, rules in groups.items():
+		if [rule for rule in rules if rule.get("grant")]:
+			continue
+		if len(rules) == 1 and rules[0].get("operation") == "*":
+			continue
+		access_ceiling(subject, resource, "none", rules[0].get("granter") or "")
+
+# access_widen(resource): after "*" is given a level, drop the deny of view "+"
+# holds when that is all it holds, as a CRM made without readable has it. "+"
+# decides before "*", so the row would keep every signed-in non-member out
+# while anonymous visitors took the level; without it "+" falls through to
+# "*", as the Access tab then shows. A level the owner gave "+" stays.
+def access_widen(resource):
+	rules = [r for r in (mochi.access.list.resource(resource) or []) if r.get("subject") == "+"]
+	if len(rules) == 1 and rules[0].get("operation") == "view" and not rules[0].get("grant"):
+		mochi.access.revoke("+", resource, "view")
+
+# access_fold(rules) -> list: one rule per subject, in the order core lists
+# them, whose operation is the level the subject's rows amount to: the "*" row
+# of a holder of the wildcard, else the highest level allowed, else "none"
+# with grant 0.
+def access_fold(rules):
+	order = []
+	held = {}
+	for rule in rules or []:
+		subject = rule.get("subject", "")
+		if subject not in held:
+			order.append(subject)
+			held[subject] = []
+		held[subject].append(rule)
+	folded = []
+	for subject in order:
+		chosen = None
+		for rule in held[subject]:
+			if rule.get("operation") == "*" and rule.get("grant"):
+				chosen = rule
+		if not chosen:
+			# Lowest first, so the highest level allowed is the one left.
+			for level in reversed(ACCESS_LEVELS):
+				for rule in held[subject]:
+					if rule.get("operation") == level and rule.get("grant"):
+						chosen = rule
+		if not chosen:
+			chosen = dict(held[subject][0])
+			chosen["operation"] = "none"
+			chosen["grant"] = 0
+		folded.append(chosen)
+	return folded
+
+# access_rewrite(resource): re-set every subject allowed anything on resource
+# as a ceiling at the highest level it is allowed. A subject holding a "*"
+# row, the owner's own among them, keeps its rows.
+def access_rewrite(resource):
+	rules = mochi.access.list.resource(resource) or []
+	wildcard = {}
+	for rule in rules:
+		if rule.get("operation") == "*":
+			wildcard[rule.get("subject")] = True
+	for rule in access_fold(rules):
+		subject = rule.get("subject")
+		if subject in wildcard or rule.get("operation") not in ACCESS_LEVELS or not rule.get("grant"):
+			continue
+		access_ceiling(subject, resource, rule["operation"], rule.get("granter") or "")
 
 # The swimlane half of a move arrives as {"field", "value"}: a JSON string over
 # HTTP (core stringifies object values in a JSON body, and form callers encode
@@ -2301,7 +3432,7 @@ def forward_to_owner(a, crm_id, action, params, handled=None):
 	peer = mochi.remote.peer(server) if server else None
 	# Authorship is set from the authenticated P2P sender on the owner side, so
 	# only the display name travels, never an identity the owner would trust.
-	result = mochi.remote.request(crm_id, "crm", "request", {
+	result = remote_request(crm_id, "request", {
 		"action": action,
 		"params": params,
 		"name": a.user.identity.name,
@@ -2310,11 +3441,22 @@ def forward_to_owner(a, crm_id, action, params, handled=None):
 		a.error.label(502, "errors.could_not_reach_crm_owner")
 		return None
 	if result.get("error"):
-		if handled and result["error"] in handled:
-			return {"error": result["error"], "code": remote_status(result, 500), "args": result.get("args")}
-		# The error field is a label key; resolve it in the requester's language,
-		# with any ICU args the owner returned alongside it.
-		a.error.label(remote_status(result, 500), result["error"], **(result.get("args") or {}))
+		# The owner's answer, mapped onto what this app answers with
+		# (remote_answer), resolved in the requester's language.
+		status, key, args = remote_answer(result, 502)
+		if handled and key in handled:
+			return {"error": key, "code": status, "args": args}
+		a.error.label(status, key, **args)
+		return None
+	return {"data": result}
+
+# respond(a, result) -> the owner's HTTP answer for what a do_* helper returned:
+# its error as a translated label under its code, or the result as the data. The
+# owner's action and a forwarded request then run one implementation, which
+# validates every input before its first write.
+def respond(a, result):
+	if result.get("error"):
+		a.error.label(result.get("code", 400), result["error"], **(result.get("args") or {}))
 		return None
 	return {"data": result}
 
@@ -2343,7 +3485,9 @@ def action_access_list(a):
 	owner = {"id": a.user.identity.id, "name": a.user.identity.name}
 
 	resource = "crm/" + crm_id
-	rules = mochi.access.list.resource(resource)
+	# A level is stored as one row per operation (access_ceiling); the list
+	# shows each subject once, at its level.
+	rules = access_fold(mochi.access.list.resource(resource))
 
 	# Resolve names for rules and mark owner. Cached per distinct subject:
 	# an access list commonly names the same person or group across several
@@ -2364,7 +3508,7 @@ def action_access_list(a):
 					group = mochi.group.get(group_id)
 					names[subject] = group.get("name", group_id) if group else subject
 				else:
-					names[subject] = person_name(subject)
+					names[subject] = person_name(subject, crm_id)
 			rule["name"] = names[subject]
 		filtered_rules.append(rule)
 
@@ -2418,19 +3562,11 @@ def action_access_set(a):
 		a.error.label(400, "errors.cannot_change_your_own_access")
 		return
 
-	# Revoke all existing rules for this subject first (including wildcard)
-	for op in ACCESS_LEVELS + ["*"]:
-		mochi.access.revoke(subject, resource, op)
-
-	# Then set the new level
-	granter = a.user.identity.id
-	if level == "none":
-		# Store deny rules for all levels to block access
-		for op in ACCESS_LEVELS:
-			mochi.access.deny(subject, resource, op, granter)
-	else:
-		# Store a single allow rule for the level
-		mochi.access.allow(subject, resource, level, granter)
+	# The level is a ceiling: what a group, "+" or "*" grants beyond it does
+	# not reach the subject.
+	access_ceiling(subject, resource, level, a.user.identity.id)
+	if subject == "*" and level != "none":
+		access_widen(resource)
 
 	# A level of "none", or replacing a broader rule, narrows access - drop
 	# any subscriber the change cut off and purge their replica.
@@ -2474,15 +3610,13 @@ def action_access_revoke(a):
 	for op in ACCESS_LEVELS + ["*"]:
 		mochi.access.revoke(subject, resource, op)
 
-	# Removing rules can only narrow access - drop any subscriber the change
-	# cut off, stop their fan-out, and tell their server to purge its replica.
+	# Removing a subject's rules narrows its access, or widens it to what a
+	# group, "+" or "*" rule gives it once its own ceiling is gone - drop any
+	# subscriber the change cut off, stop their fan-out, and tell their server
+	# to purge its replica.
 	subscribers_revalidate(crm_id)
 
 	return {"data": {"success": True}}
-
-# ============================================================================
-# Object Templates
-# ============================================================================
 
 # ============================================================================
 # Helper Functions
@@ -2522,32 +3656,64 @@ def require_crm(a, level="view"):
 		return None, None
 	return crm_id, crm
 
-def log_activity(object_id, user, action, field="", oldvalue="", newvalue=""):
+def log_activity(object_id, user, action, field="", oldvalue="", newvalue="", handle=None, events=None):
 	"""Log an activity entry for an object and replicate it to subscribers
 	when this host owns the CRM. Subscribers insert the same row by UID
-	so the activity table stays a converged append-only log."""
+	so the activity table stays a converged append-only log. Within a
+	transaction (handle) the entry is written through it and its broadcast
+	added to events, for events_commit."""
+	database = handle or mochi.db
 	activity_id = mochi.uid()
 	now = mochi.time.now()
-	mochi.db.execute(
+	database.execute(
 		"insert into activity (id, object, user, action, field, oldvalue, newvalue, created) values (?, ?, ?, ?, ?, ?, ?, ?)",
 		activity_id, object_id, user, action, field, str(oldvalue), str(newvalue), now
 	)
-	owned = mochi.db.row(
+	owned = database.row(
 		"select o.crm from objects o join crms c on c.id=o.crm where o.id=? and c.owner=1",
 		object_id
 	)
 	if owned:
-		broadcast_event(owned["crm"], "activity/log", {
+		data = {
 			"crm": owned["crm"], "id": activity_id, "object": object_id,
 			"user": user, "action": action, "field": field,
 			"oldvalue": str(oldvalue), "newvalue": str(newvalue), "created": now,
-		})
+		}
+		if events != None:
+			events.append({"event": "activity/log", "data": data})
+		else:
+			broadcast_event(owned["crm"], "activity/log", data)
 
-def get_owner_identity(crm_id):
+# events_commit(crm_id, events, handle): send subscribers the events a change
+# gathered ({event, data}, in order) with its transaction (handle), then commit
+# it. They are handed over while the transaction holds the write lock every
+# change of an object takes its version under (version_take), so the CRM's
+# broadcasts, which core numbers and each subscriber applies in turn, follow
+# the order of its versions. Sent after the commit, a later change's could go
+# first, and a copy holding its version would drop the earlier change, fields
+# only that one wrote included. Core sends them as the transaction commits, in
+# commit order, and none for a change rolled back; an older core sends each at
+# once (broadcast_event). A subscriber failing the view check is dropped
+# (subscribers_revalidate) once the change has committed.
+def events_commit(crm_id, events, handle):
+	stale = False
+	for event in events:
+		if broadcast_event(crm_id, event["event"], event["data"], None, handle):
+			stale = True
+	# Fault point "hold/commit": the seconds a change stays open after its
+	# events go, so a flow has a pull they set going arrive before it commits.
+	development_hold("hold/commit")
+	handle.commit()
+	if stale:
+		subscribers_revalidate(crm_id)
+
+def get_owner_identity(crm_id, handle=None):
 	"""Get the crm owner's identity from the first subscriber. The owner row
 	is inserted at creation, before any real subscriber, so rowid breaks a
-	same-second subscribed tie."""
-	row = mochi.db.row("select id from subscribers where crm=? order by subscribed, rowid limit 1", crm_id)
+	same-second subscribed tie; on a replica the owner's row is held at
+	subscribed 0 (member_owner). Within a transaction (handle) the read goes
+	through it."""
+	row = (handle or mochi.db).row("select id from subscribers where crm=? order by subscribed, rowid limit 1", crm_id)
 	return row["id"] if row else ""
 
 def get_object_display(crm, obj, object_id):
@@ -2558,8 +3724,33 @@ def get_object_display(crm, obj, object_id):
 	obj_title = title_row["value"] if title_row else ""
 	return crm["name"] + " - " + obj_title if obj_title else crm["name"]
 
-def notify_watchers(object_id, crm_id, local_identity, user_id, body):
-	"""Notify local user if they watch this object and didn't make the change."""
+# occurrence(version, updated=None) -> the change of an object a watcher's
+# notification is keyed on (notify_watchers): its version (version_take), which
+# every event and answer of one change carries, else, from an owner that
+# predates versions, the owner's time for it; empty from one that sends
+# neither.
+def occurrence(version, updated=None):
+	if version != None:
+		return "version:" + str(version)
+	if updated:
+		return "time:" + str(updated)
+	return ""
+
+# link_change(kind, target, linktype, created) -> the change a link's adding or
+# removing (kind "link" or "unlink") is to its source, for notify_watchers: the
+# link, (target, linktype), and the owner's time for it, which tells a link
+# apart from one added again after a removal.
+def link_change(kind, target, linktype, created):
+	return kind + ":" + target + ":" + linktype + (":" + str(created) if created else "")
+
+def notify_watchers(object_id, crm_id, local_identity, user_id, body, change):
+	"""Notify local user if they watch this object and didn't make the change.
+
+	change names the one change told of - occurrence() for an edit, the
+	comment's id, the link, the deletion - from what every delivery of it
+	carries. The notifications app counts an event id once, so each delivery
+	of one change is one notification and the next change another. Empty, from
+	a sender that names none, keys it on the object alone."""
 	if local_identity == user_id:
 		return
 	watching = mochi.db.exists("select 1 from watchers where object=? and user=?", object_id, local_identity)
@@ -2572,22 +3763,111 @@ def notify_watchers(object_id, crm_id, local_identity, user_id, body):
 	if not obj:
 		return
 	title = get_object_display(crm, obj, object_id)
-	fp = mochi.entity.fingerprint(crm_id)
-	url = "/crm/" + fp + "/" + object_id if fp else "/crm"
 	mochi.log.debug("notify_watchers: notifying " + str(local_identity) + " about " + str(object_id))
-	notify("update/modified", crm_id, title, body, url, event_id="update/modified:" + object_id)
+	notify("update/modified", object_id, title, body, object_url(crm_id, object_id), "update/modified:" + object_id + (":" + change if change else ""), crm["name"])
 
-def notify_mentions(object_id, crm_id, content, author_id, author_name):
-	"""Notify each @mentioned subscriber on their OWN host.
+# notify_assigned(crm_id, object_id, user, change): tell this user, user, that
+# an item was assigned to them, keyed on the change that assigns (as
+# notify_watchers keys), so an assignment after an unassignment counts. A
+# replica raises it on the owner's values/update, and the owner's own value
+# writer when a member assigns the owner (values_assigned).
+def notify_assigned(crm_id, object_id, user, change):
+	crm = get_crm(crm_id)
+	obj = mochi.db.row("select class from objects where id=?", object_id)
+	if not crm or not obj:
+		return
+	title = get_object_display(crm, obj, object_id)
+	notify("assignment", object_id, title, mochi.app.label("notifications.body.assigned_to_you"), object_url(crm_id, object_id), "assignment:" + object_id + ":" + user + (":" + change if change else ""), crm["name"])
+
+# values_assigned(crm_id, object_id, owner, actor, written, change) -> whether
+# the values actor wrote to an object ({field: value}) assign it to owner, this
+# server's user, in a user field; when they do, and actor is someone else,
+# owner is told (notify_assigned), as a replica tells its user of the owner's
+# assignment.
+def values_assigned(crm_id, object_id, owner, actor, written, change):
+	if not owner or owner == actor:
+		return False
+	row = mochi.db.row("select class from objects where id=? and crm=?", object_id, crm_id)
+	if not row:
+		return False
+	for field, value in written.items():
+		if value == owner and mochi.db.exists("select 1 from fields where crm=? and class=? and id=? and fieldtype='user'", crm_id, row["class"], field):
+			notify_assigned(crm_id, object_id, owner, change)
+			return True
+	return False
+
+# values_notify(crm_id, object_id, user_id, written, version): tell the owner of
+# a CRM of the values user_id wrote to an item ({field: value}): that it was
+# assigned to them where it was (values_assigned), else, while they watch it,
+# that it was updated. Nothing for values the owner wrote.
+def values_notify(crm_id, object_id, user_id, written, version):
+	if not written:
+		return
+	owner_id = get_owner_identity(crm_id)
+	if not values_assigned(crm_id, object_id, owner_id, user_id, written, occurrence(version)):
+		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"), occurrence(version))
+
+# comment_body(name, content) -> the body of the notification a comment raises,
+# from its label, so each language words and punctuates it: the commenter's
+# name, "Someone" where none is known, and the first 80 characters of what
+# they wrote.
+def comment_body(name, content):
+	excerpt = text_cut(content.strip(), 80)
+	return mochi.app.label("notifications.body.commented", name=name or mochi.app.label("notifications.mention.author_unknown"), excerpt=excerpt)
+
+# The most people one comment's mentions list.
+MENTIONS_MAXIMUM = 50
+
+# mentions_input(value) -> the people a comment's client says it mentions, or
+# None when it says nothing (an older client), which leaves the names in the
+# text to decide (notify_mentions). The list arrives as JSON text in a form
+# field, or as a list over P2P; only entity ids are kept, each once, at most
+# MENTIONS_MAXIMUM.
+def mentions_input(value):
+	if value == None:
+		return None
+	if type(value) == "string":
+		value = json.decode(value, None) if value else []
+	if type(value) not in ("list", "tuple"):
+		return []
+	mentions = []
+	for id in value:
+		if type(id) == "string" and mochi.text.valid(id, "entity") and id not in mentions:
+			mentions.append(id)
+			if len(mentions) >= MENTIONS_MAXIMUM:
+				break
+	return mentions
+
+# mention_token(name) -> how a mention of name is written in a comment: @[name],
+# with "\" written "\\" and "]" written "\]" inside it, so a name holding a
+# bracket ends the token where it should.
+def mention_token(name):
+	return "@[" + name.replace("\\", "\\\\").replace("]", "\\]") + "]"
+
+def notify_mentions(object_id, crm_id, content, author_id, author_name, comment, mentions=None, landed=False):
+	"""Notify each @mentioned subscriber on their OWN host, naming the comment
+	that mentions them, which keys the notification (event_mention_notify).
+
+	The client names the people it mentions by id (mentions_input), so two
+	members of one name are told apart; one that names none leaves it to the
+	names written in the text, escaped or as older clients wrote them. A
+	redelivered comment (landed) told by id tells only those its stored text
+	names as well, so a frame's new list names nobody new.
 
 	notify() writes into the calling principal's notification store - there is
 	no recipient argument - so raising it here would tell the comment's author
 	that they had been mentioned and tell the mentioned subscriber nothing.
-	Same shape as forums and feeds: one message per recipient."""
+	Same shape as forums and feeds: one message per recipient. The members are
+	those every other fan-out reaches (recipients: view access rechecked), and
+	the owner, whose own message comes back to this server."""
 	content_lower = content.lower()
-	subscribers = mochi.db.rows(
-		"select id, name from subscribers where crm=? and id!=?",
-		crm_id, author_id)
+	members, stale = recipients(crm_id)
+	if members == None:
+		return
+	owner = mochi.db.row("select id, name from subscribers where crm=? and id=?", crm_id, get_owner_identity(crm_id))
+	if owner:
+		members = [{"id": owner["id"], "name": owner["name"]}] + members
+	subscribers = [m for m in members if m["id"] != author_id]
 	if not subscribers:
 		return
 	crm = get_crm(crm_id)
@@ -2595,26 +3875,35 @@ def notify_mentions(object_id, crm_id, content, author_id, author_name):
 	if not crm or not obj:
 		return
 	title = get_object_display(crm, obj, object_id)
-	excerpt = content.strip()[:80]
+	excerpt = text_cut(content.strip(), 80)
 	for sub in subscribers:
 		name = sub.get("name")
-		if name and ("@[" + name + "]").lower() in content_lower:
+		named = name and (mention_token(name).lower() in content_lower or ("@[" + name + "]").lower() in content_lower)
+		if mentions == None:
+			mentioned = named
+		else:
+			mentioned = sub["id"] in mentions and (named or not landed)
+		if mentioned:
 			mochi.message.send(
 				{"from": crm_id, "to": sub["id"], "service": "crm", "event": "mention/notify"},
-				{"object": object_id, "title": title, "excerpt": excerpt, "author": author_name}
+				{"object": object_id, "comment": comment, "title": title, "excerpt": excerpt, "author": author_name}
 			)
 
+# mention_text(value, maximum) -> a peer-supplied notification string cut to
+# maximum characters, never inside one. Non-strings become empty rather than
+# aborting the handler, which Starlark has no way to catch.
 def mention_text(value, maximum):
 	if type(value) != "string":
 		return ""
-	return value[:maximum]
+	return text_cut(value, maximum)
 
 def event_mention_notify(e):
 	"""Subscriber receives a mention notification from a CRM owner."""
 	crm_id = e.header("from")
 	# Only for a CRM this user holds. Core authenticates "from" to an entity the
 	# sender owns, so this drops mentions forged from a stranger's CRM.
-	if not get_crm(crm_id):
+	crm = get_crm(crm_id)
+	if not crm:
 		return
 	title = mention_text(e.content("title"), 500)
 	excerpt = mention_text(e.content("excerpt"), 200)
@@ -2626,21 +3915,28 @@ def event_mention_notify(e):
 		object_id = ""
 	# Build the link locally rather than trusting a sender-supplied url, so a
 	# forged mention cannot carry an arbitrary target.
-	fp = mochi.entity.fingerprint(crm_id)
-	url = "/crm/" + fp + "/" + object_id if (fp and object_id) else ("/crm/" + fp if fp else "/crm")
+	url = object_url(crm_id, object_id)
 	body = mochi.app.label("notifications.body.mentioned_you", author=author, excerpt=excerpt)
-	notify("mention", crm_id, title, body, url, event_id="mention:" + (object_id or crm_id))
+	# Keyed on the comment that mentions, so a second comment's mention counts
+	# and a redelivery of one does not; a sender that predates naming the
+	# comment keys it on the object alone.
+	key = "mention:" + (object_id or crm_id)
+	comment = e.content("comment")
+	if object_id and identifier(comment):
+		key += ":" + comment
+	# Filed under the item it is about, so opening the item clears it.
+	notify("mention", object_id or crm_id, title, body, url, key, crm["name"])
 
-# Whether a move may promote an object to the top level: one already there is
-# left as it is, and one under a parent needs a class the hierarchy allows at
-# the top level, as object/update requires for the same change.
-def promotable(crm_id, object_id, obj_class):
-	row = mochi.db.row("select parent from objects where id=?", object_id)
-	if not row or not row["parent"]:
+# Whether a move may promote the object in row (its id, class and parent, read
+# under the move's lock) to the top level: one already there is left as it is,
+# and one under a parent needs a class the hierarchy allows at the top level,
+# as object/update requires for the same change. Reads go through handle.
+def promotable(crm_id, row, handle):
+	if not row["parent"]:
 		return True
-	return mochi.db.exists("select 1 from hierarchy where crm=? and class=? and parent=''", crm_id, obj_class)
+	return handle.exists("select 1 from hierarchy where crm=? and class=? and parent=''", crm_id, row["class"])
 
-def would_create_cycle(object_id, new_parent_id):
+def would_create_cycle(object_id, new_parent_id, handle=None):
 	"""Check if setting new_parent_id as parent of object_id would create a cycle."""
 	if not new_parent_id:
 		return False
@@ -2653,7 +3949,7 @@ def would_create_cycle(object_id, new_parent_id):
 			return True
 		if not current:
 			return False
-		parent_row = mochi.db.row("select parent from objects where id=?", current)
+		parent_row = (handle or mochi.db).row("select parent from objects where id=?", current)
 		current = parent_row["parent"] if parent_row else ""
 	return True
 
@@ -2665,101 +3961,141 @@ def would_create_cycle(object_id, new_parent_id):
 # Answers an error label and status, or None once the parent is set or when it
 # was that one already. The values written are added to changes, which the
 # caller passes to values_broadcast after telling subscribers of the parent.
-def object_reparent(crm_id, row, parent, user, now, changes):
+# Every read and write goes through handle, the caller's open transaction, each
+# object it changes takes its version for the change from versions
+# (version_take), and the activity entry's broadcast is added to events
+# (log_activity).
+def object_reparent(crm_id, row, parent, user, now, changes, versions, handle, events):
 	object_id = row["id"]
 	old_parent = row["parent"]
 	if parent == old_parent:
 		return None
-	if parent and would_create_cycle(object_id, parent):
+	if parent and would_create_cycle(object_id, parent, handle):
 		return ("errors.cannot_set_parent_would_create_a_cycle", 400)
-	parent_class = ""
+	problem = hierarchy_check(crm_id, row["class"], parent, handle)
+	if problem:
+		return problem
+	row_set("objects", "id=?", [object_id], {"parent": parent, "updated": now}, handle)
+	version_take(versions, object_id, handle)
+	log_activity(object_id, user, "moved", "parent", old_parent, parent, handle, events)
 	if parent:
-		parent_row = mochi.db.row("select class from objects where id=? and crm=?", parent, crm_id)
-		if not parent_row:
-			return ("errors.parent_object_not_found", 404)
-		parent_class = parent_row["class"]
-	if not mochi.db.exists("select 1 from hierarchy where crm=? and class=? and parent=?", crm_id, row["class"], parent_class):
-		return ("errors.parent_hierarchy_disallowed", 400)
-	row_set("objects", "id=?", [object_id], {"parent": parent, "updated": now})
-	log_activity(object_id, user, "moved", "parent", old_parent, parent)
-	if parent:
-		parent_values = mochi.db.rows('select field, value from "values" where object=?', parent) or []
+		parent_values = handle.rows('select field, value from "values" where object=?', parent) or []
 		parent_val_map = {v["field"]: v["value"] for v in parent_values}
-		views = mochi.db.rows("select columns, rows from views where crm=?", crm_id) or []
+		views = handle.rows("select columns, rows from views where crm=?", crm_id) or []
 		sync_fields = {}
 		for view in views:
 			if view["columns"]:
 				sync_fields[view["columns"]] = parent_val_map.get(view["columns"], "")
 			if view["rows"]:
 				sync_fields[view["rows"]] = parent_val_map.get(view["rows"], "")
-		values_cascade(crm_id, [object_id] + get_all_descendants(object_id), sync_fields, now, changes)
+		values_cascade(crm_id, [object_id] + get_all_descendants(object_id, 0, handle), sync_fields, now, changes, versions, handle)
 	return None
 
-# values_cascade(crm_id, ids, values, now, changes): give each object of ids
-# those of values ({field: value}) its own class has the field for and
-# accepts, and leave it the rest. Fields are per class, so a child of another
-# class may lack the field, or not offer the option, its parent's move names.
-# Each object whose values change is added to changes as {"id", "values"}.
-def values_cascade(crm_id, ids, values, now, changes):
+# hierarchy_check(crm_id, obj_class, parent, handle) -> an error label and
+# status, or None when the hierarchy allows an object of obj_class under parent,
+# "" being the top level, judged on the parent's class as handle reads it.
+def hierarchy_check(crm_id, obj_class, parent, handle):
+	parent_class = ""
+	if parent:
+		parent_row = handle.row("select class from objects where id=? and crm=?", parent, crm_id)
+		if not parent_row:
+			return ("errors.parent_object_not_found", 404)
+		parent_class = parent_row["class"]
+	if not handle.exists("select 1 from hierarchy where crm=? and class=? and parent=?", crm_id, obj_class, parent_class):
+		return ("errors.parent_hierarchy_disallowed", 400)
+	return None
+
+# children_check(crm_id, object_id, obj_class, handle) -> (key, code) or None:
+# whether each of the object's children may stay under it once it is of
+# obj_class, read through handle, the change's transaction. A class change must
+# not leave children the hierarchy no longer allows under it.
+def children_check(crm_id, object_id, obj_class, handle):
+	for child in handle.rows("select distinct class from objects where crm=? and parent=?", crm_id, object_id) or []:
+		if not handle.exists("select 1 from hierarchy where crm=? and class=? and parent=?", crm_id, child["class"], obj_class):
+			return ("errors.class_hierarchy_disallowed", 400)
+	return None
+
+# values_cascade(crm_id, ids, values, now, changes, versions, handle): give each
+# object of ids those of values ({field: value}) its own class has the field for
+# and accepts, and leave it the rest. Fields are per class, so a child of
+# another class may lack the field, or not offer the option, its parent's move
+# names. Each object whose values change is added to changes as {"id",
+# "values", "updated", "version"}, its version for the change taken from
+# versions (version_take). Every read and write goes through handle, the
+# change's transaction.
+def values_cascade(crm_id, ids, values, now, changes, versions, handle):
 	accepted = {}
 	for object_id in ids:
-		row = mochi.db.row("select class from objects where id=? and crm=?", object_id, crm_id)
+		row = handle.row("select class from objects where id=? and crm=?", object_id, crm_id)
 		if not row:
 			continue
 		taken = {}
 		for field, value in values.items():
 			key = (row["class"], field)
 			if key not in accepted:
-				accepted[key] = mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, row["class"], field) and validate_field_value(crm_id, row["class"], field, value) == None
+				accepted[key] = handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, row["class"], field) and validate_field_value(crm_id, row["class"], field, value, handle) == None
 			if not accepted[key]:
 				continue
-			current = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field)
+			current = handle.row("select value from \"values\" where object=? and field=?", object_id, field)
 			if (current["value"] if current else "") == value:
 				continue
-			row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
+			row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle)
 			taken[field] = value
 		if taken:
-			row_set("objects", "id=?", [object_id], {"updated": now})
-			changes.append({"id": object_id, "values": taken})
+			row_set("objects", "id=?", [object_id], {"updated": now}, handle)
+			changes.append({"id": object_id, "values": taken, "updated": now, "version": version_take(versions, object_id, handle)})
 
-# values_broadcast(crm_id, changes, user): tell subscribers the values
-# values_cascade wrote, one values/update per object. Marked sync, as the
-# owner notifies no watcher of an object a cascade reached either.
-def values_broadcast(crm_id, changes, user):
+# values_broadcast(crm_id, changes, user, events): add to events, for
+# events_commit, the values/update events that tell subscribers the values
+# values_cascade wrote, one per object, with the owner's time and the object's
+# version. Marked sync, as the owner notifies no watcher of an object a cascade
+# reached either.
+def values_broadcast(crm_id, changes, user, events):
 	for change in changes:
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": change["id"],
-			"values": change["values"], "user": user, "sync": True,
-		})
+		events.append({"event": "values/update", "data": {
+			"crm": crm_id, "id": change["id"], "updated": change["updated"],
+			"values": change["values"], "user": user, "sync": True, "version": change["version"],
+		}})
 
-def get_all_descendants(object_id, depth=0):
-	"""Get all descendant object IDs recursively."""
+def get_all_descendants(object_id, depth=0, handle=None):
+	"""Get all descendant object IDs recursively, through handle when one is
+	given."""
 	if depth >= 100:
 		return []
 	result = []
-	children = mochi.db.rows("select id from objects where parent=?", object_id)
+	children = (handle or mochi.db).rows("select id from objects where parent=?", object_id)
 	for child in (children or []):
 		result.append(child["id"])
-		result.extend(get_all_descendants(child["id"], depth + 1))
+		result.extend(get_all_descendants(child["id"], depth + 1, handle))
 	return result
 
-def delete_object_cascade(crm_id, object_id, user=""):
-	"""Delete an object and all its children recursively."""
-	# First, recursively delete all children
-	children = mochi.db.rows("select id from objects where parent=?", object_id)
-	for child in children:
-		delete_object_cascade(crm_id, child["id"], user)
+# tree_collect(query, root, scope, total) -> [root, then every row beneath it,
+# breadth first, each once]: query names the children of one id (its two
+# parameters the parent and scope), and total bounds how many there can be.
+# Starlark has no while, and a list may not grow while it is iterated, so the
+# walk steps an index through the list it builds.
+def tree_collect(query, root, scope, total):
+	order = [root]
+	visited = {root: True}
+	index = 0
+	for _ in range(total + 1):
+		if index >= len(order):
+			break
+		for child in mochi.db.rows(query, order[index], scope) or []:
+			if child["id"] not in visited:
+				visited[child["id"]] = True
+				order.append(child["id"])
+		index += 1
+	return order
 
-	# Then delete this object's related data
-	attachment_clear(object_id)
-	row_remove("watchers", "object=?", [object_id])
-	mochi.db.execute("delete from activity where object=?", object_id)
-	delete_object_comments(object_id, crm_id)
-	row_remove("values", "object=?", [object_id])
-	row_remove("links", "source=? or target=?", [object_id, object_id])
-	row_remove("objects", "id=?", [object_id])
-	# Broadcast delete event for each object
-	broadcast_event(crm_id, "object/delete", {"crm": crm_id, "id": object_id, "user": user})
+def delete_object_cascade(crm_id, object_id, user=""):
+	"""Delete an object and every object beneath it in this CRM. The tree is
+	collected first, each object once, then deleted children first: a chain of
+	parents that loops back on itself is walked once rather than without end."""
+	order = tree_collect("select id from objects where parent=? and crm=?", object_id, crm_id, mochi.db.row("select count(*) as n from objects where crm=?", crm_id)["n"])
+	for id in reversed(order):
+		delete_object_local(crm_id, id)
+		broadcast_event(crm_id, "object/delete", {"crm": crm_id, "id": id, "user": user})
 
 # Delete an object's attachments, or with kind "comment" a comment's. `preserve`
 # keeps rows whose bytes live here (entity == ""): resync repair may drop
@@ -2771,10 +4107,16 @@ def prune_attachments(object_id, crm_id, preserve, kind="object"):
 		if preserve and not att["entity"]:
 			kept += 1
 			continue
-		attachment_delete(att["id"])
+		attachment_delete(att["id"])  # attachment-ok: rows of an object or comment its gated caller is deleting, listed under the CRM
 	if kept:
 		mochi.log.debug("prune_attachments: kept " + str(kept) + " locally-stored attachment(s) for " + str(object_id))
 
+# delete_object_local(crm_id, object_id, preserve=False) deletes one object and
+# every row hanging off it, children of the object row before it for their
+# foreign keys (activity among them): the owner's delete
+# (delete_object_cascade), a subscriber's own once its owner has agreed, and a
+# replica's object/delete all go through here, so a table added later cannot
+# be left out of one of them.
 def delete_object_local(crm_id, object_id, preserve=False):
 	prune_attachments(object_id, crm_id, preserve)
 	row_remove("watchers", "object=?", [object_id])
@@ -2800,19 +4142,20 @@ def object_replicate(crm_id, answer, obj_class, parent, title, title_field, user
 	if not identifier(object_id) or foreign_object(object_id, crm_id):
 		return False
 	now = mochi.time.now()
-	rank = answer.get("rank")
-	if not rank_canonical(rank):
-		rank = safe_int(rank)
+	version = owner_version(answer.get("version")) or 0
 	if not mochi.db.exists("select 1 from objects where id=?", object_id):
-		row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": obj_class, "parent": parent, "rank": rank, "created": safe_int(answer.get("created")) or now, "updated": safe_int(answer.get("updated")) or now})
-	if title and title_field:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": title_field, "value": title})
-	values = answer.get("values")
-	if type(values) == "dict" and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-		for field, value in values.items():
-			if type(field) != "string" or type(value) != "string" or value_refused(crm_id, object_id, field, value):
-				continue
-			row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
+		row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": obj_class, "parent": parent, "rank": rank_copy(answer.get("rank")), "created": safe_int(answer.get("created")) or now, "updated": safe_int(answer.get("updated")) or now, "version": version})
+	# The create's broadcast, and a later change's, may have landed first: the
+	# values of a copy past the answer's version then stand.
+	if not mochi.db.exists("select 1 from objects where id=? and version>?", object_id, version):
+		if title and title_field:
+			row_merge("values", ["object", "field"], {"object": object_id, "field": title_field, "value": title})
+		values = answer.get("values")
+		if type(values) == "dict" and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+			for field, value in values.items():
+				if type(field) != "string" or type(value) != "string" or value_refused(crm_id, object_id, field, value):
+					continue
+				row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
 	# Auto-watch creator locally so subscriber gets notifications
 	row_merge("watchers", ["object", "user"], {"object": object_id, "user": user_id, "created": now})
 	return True
@@ -2843,7 +4186,7 @@ def action_object_list(a):
 		query += " and o.parent=?"
 		params.append(parent_filter)
 
-	query += " order by o.rank asc, o.created desc"
+	query += " order by o.rank asc, o.created desc, o.id desc"
 
 	rows = mochi.db.rows(query, *params) or []
 
@@ -2875,7 +4218,22 @@ def action_object_list(a):
 		"select w.object from watchers w join objects o on o.id=w.object where o.crm=? and w.user=?",
 		crm_id, a.user.identity.id) or []
 
-	return {"data": {"objects": objects, "watched": [w["object"] for w in watched]}}
+	return {"data": {"objects": objects, "watched": [w["object"] for w in watched], "people": objects_people(crm_id, objects)}}
+
+# objects_people(crm_id, objects) -> {id: name}: the name of every person a user
+# field of the objects names, resolved here (person_name), so the clients name
+# a person in one place whether or not the CRM's roster holds them: a person
+# picked from the directory need never have joined.
+def objects_people(crm_id, objects):
+	user = {}
+	for f in mochi.db.rows("select class, id from fields where crm=? and fieldtype='user'", crm_id) or []:
+		user[(f["class"], f["id"])] = True
+	people = {}
+	for obj in objects:
+		for field, value in obj["values"].items():
+			if value and (obj["class"], field) in user and value not in people and mochi.text.valid(value, "entity"):
+				people[value] = person_name(value, crm_id)
+	return people
 
 def action_object_create(a):
 
@@ -2958,9 +4316,9 @@ def action_object_get(a):
 	# Check if user is watching
 	watching = mochi.db.exists("select 1 from watchers where object=? and user=?", object_id, a.user.identity.id)
 
-	# Clear notifications for this object if watching
-	if watching:
-		mochi.service.call("notifications", "clear/object", object_id)
+	# The user has seen the item: its notifications, filed under it (notify),
+	# are read. A mention reaches someone who does not watch it too.
+	mochi.service.call("notifications", "clear/object", object_id)
 
 	# Get comment count
 	comment_row = mochi.db.row("select count(*) as count from comments where object=?", object_id)
@@ -2981,6 +4339,152 @@ def action_object_get(a):
 		"watching": watching,
 		"comments": {"count": comment_count},
 	}}
+
+# object_update(crm_id, row, parent, new_class, user_id) -> the answer, or
+# {"error", "code"}: give the object in row the parent (None keeps it) and class
+# (None or "" keeps it) an update action or a forwarded one asks for. The
+# object's id, class and parent are read again under the lock, since a move or
+# an update beside this one may have changed them since row was read, and the
+# hierarchy, whether anything changes and the activity's old values are judged
+# on what it holds then. The hierarchy is judged on the class and parent the
+# object ends with: a new class under the parent it keeps, or under the one it
+# takes, which the reparent judges. The class is written first, so the
+# reparent's cascade gives the object the values its new class holds. A new
+# parent names no place among its children, so the object goes after the last
+# of them, under the write lock that mints its key, with the values the
+# reparent cascades, in one transaction; subscribers are told before it commits
+# (events_commit). The answer names the parent, class and keys written, with
+# the owner's time and the object's version for them (version_take), which the
+# subscriber that forwarded the update writes.
+def object_update(crm_id, row, parent, new_class, user_id):
+	object_id = row["id"]
+	now = change_time()
+	changes = []
+	events = []
+	ranks = []
+	versions = {}
+	if parent:
+		reparent_hold()
+	handle = rank_transaction(object_id)
+	row = handle.row("select id, class, parent from objects where id=? and crm=?", object_id, crm_id)
+	if not row:
+		handle.rollback()
+		return {"error": "errors.object_not_found", "code": 404}
+	target = new_class if new_class else row["class"]
+	moved = parent != None and parent != row["parent"]
+	if target != row["class"]:
+		problem = None if moved else hierarchy_check(crm_id, target, row["parent"], handle)
+		if problem and problem[1] == 400:
+			problem = ("errors.class_hierarchy_disallowed", 400)
+		if not problem:
+			problem = children_check(crm_id, object_id, target, handle)
+		if problem:
+			handle.rollback()
+			return {"error": problem[0], "code": problem[1]}
+		row_set("objects", "id=?", [object_id], {"class": target}, handle)
+		log_activity(object_id, user_id, "updated", "class", row["class"], target, handle, events)
+	if moved:
+		problem = object_reparent(crm_id, {"id": object_id, "class": target, "parent": row["parent"]}, parent, user_id, now, changes, versions, handle, events)
+		if problem:
+			handle.rollback()
+			return {"error": problem[0], "code": problem[1]}
+		key = rank_after_all(crm_id, object_id, handle)
+		handle.execute("update objects set rank=? where id=?", key, object_id)
+		ranks.append({"id": object_id, "rank": key, "updated": now})
+	row_set("objects", "id=?", [object_id], {"updated": now}, handle)
+	version = version_take(versions, object_id, handle)
+	for r in ranks:
+		r["version"] = version
+
+	parent = parent if parent != None else row["parent"]
+	events.append({"event": "object/update", "data": {
+		"crm": crm_id, "id": object_id, "parent": parent, "class": target, "version": version,
+		"user": user_id, "updated": now,
+	}})
+	# After the parent: a value names an object, which a subscriber pulls the
+	# CRM for when it lacks one.
+	values_broadcast(crm_id, changes, user_id, events)
+	rank_broadcast(crm_id, ranks, now, user_id, events)
+	events_commit(crm_id, events, handle)
+	return {"success": True, "updated": now, "version": version, "parent": parent, "class": target, "ranks": ranks}
+
+# update_answer(crm_id, object_id, answer, parent, new_class): write to this
+# copy what the owner's answer to a forwarded update says it wrote, with the
+# owner's time, so this copy's updated does not run ahead of the owner's next
+# object/update. An answer carrying the object's version is written only past
+# the copy's (answer_claim); one from an owner that predates versions, only
+# when no older than the copy's time. An owner that predates naming the parent
+# and class it wrote is taken to have written those asked for (parent and
+# new_class). A class this copy does not hold yet, from a class event that has
+# not landed, would fail the write's foreign key after the owner made the
+# change, so it is left to a pull of the CRM, which brings both, put off past
+# the request (resync_defer): a pull runs for up to SCHEMA_TIME, longer than a
+# client waits.
+def update_answer(crm_id, object_id, answer, parent, new_class):
+	answer = answer if type(answer) == "dict" else {}
+	now = owner_time(answer.get("updated")) or mochi.time.now()
+	version = owner_version(answer.get("version"))
+	if type(answer.get("parent")) == "string":
+		parent = answer["parent"]
+	if type(answer.get("class")) == "string":
+		new_class = answer["class"]
+	changes = {"updated": now}
+	if parent != None:
+		changes["parent"] = parent
+	pull = False
+	if new_class:
+		if mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, new_class):
+			changes["class"] = new_class
+		else:
+			pull = True
+	handle = mochi.db.transaction()
+	missing = False
+	if version != None:
+		# A class left to the pull leaves the copy short of the change, so its
+		# version is not recorded and the broadcast still lands.
+		if answer_claim(crm_id, object_id, version, not pull, handle):
+			for r in sequence(answer.get("ranks")):
+				if type(r) == "dict" and r.get("id") == object_id and rank_valid(r.get("rank")):
+					changes["rank"] = r["rank"]
+			row_set("objects", "id=? and crm=?", [object_id, crm_id], changes, handle)
+	else:
+		local = handle.row("select updated from objects where id=? and crm=?", object_id, crm_id)
+		if not local or (local["updated"] or 0) > now:
+			handle.rollback()
+			if pull:
+				resync_defer(crm_id, False, 0)
+			return
+		row_set("objects", "id=? and crm=?", [object_id, crm_id], changes, handle)
+		missing = ranks_apply(crm_id, answer.get("ranks"), now, True, handle)[1]
+	handle.commit()
+	if pull or missing:
+		resync_defer(crm_id, False, 0)
+
+# answer_values(crm_id, object_id, values, handle): write the values an owner's
+# answer names for object_id, each a string a field may hold (value_refused),
+# through handle.
+def answer_values(crm_id, object_id, values, handle):
+	for field, value in values.items():
+		if type(field) == "string" and type(value) == "string" and not value_refused(crm_id, object_id, field, value, handle):
+			row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle)
+
+# answer_claim(crm_id, object_id, version, record, handle) -> whether this copy
+# takes what an owner's answer to a forwarded change says it wrote of object_id
+# at version: only when the copy's version is not past it, since a later
+# change's broadcast may have landed first. At the version itself, one of the
+# change's own events has landed, and the answer, the whole of what the change
+# wrote of the object, brings what the others carry. With record, the copy
+# keeps the version only when it is the next after its own: it then holds
+# every change before it, where one still on its way would be dropped as
+# older. An answer further ahead is written without it, and the broadcasts
+# between bring the copy up to it. Reads and writes go through handle.
+def answer_claim(crm_id, object_id, version, record, handle):
+	local = handle.row("select version from objects where id=? and crm=?", object_id, crm_id)
+	if not local or (local["version"] or 0) > version:
+		return False
+	if record and (local["version"] or 0) == version - 1:
+		row_set("objects", "id=?", [object_id], {"version": version}, handle)
+	return True
 
 def action_object_update(a):
 
@@ -3005,61 +4509,18 @@ def action_object_update(a):
 		if c:
 			params["class"] = c
 		result = forward_to_owner(a, crm_id, "object/update", params)
-		if result and object_id:
-			now = mochi.time.now()
-			if a.input("parent") != None:
-				row_set("objects", "id=?", [object_id], {"parent": p, "updated": now})
-			if c:
-				row_set("objects", "id=?", [object_id], {"class": c, "updated": now})
+		# Bound to this CRM: the owner's answer of success says nothing about an
+		# id one of this user's other CRMs holds, which a write by id alone would
+		# rewrite.
+		if result and object_id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+			update_answer(crm_id, object_id, result.get("data"), p, c)
 		return result
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
-		return
-
-	row = mochi.db.row("select * from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	now = mochi.time.now()
-
-	# Checked before any write, so a bad class refuses the whole update.
-	new_class = a.input("class")
-	if new_class and new_class != row["class"] and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, new_class):
-		a.error.label(404, "errors.class_not_found")
-		return
-
-	# Update parent if provided
-	parent = a.input("parent")
-	changes = []
-	if parent != None:
-		problem = object_reparent(crm_id, row, parent, a.user.identity.id, now, changes)
-		if problem:
-			a.error.label(problem[1], problem[0])
-			return
-	# Update class if provided
-	if new_class and new_class != row["class"]:
-		row_set("objects", "id=?", [object_id], {"class": new_class, "updated": now})
-		log_activity(object_id, a.user.identity.id, "updated", "class", row["class"], new_class)
-
-	row_set("objects", "id=?", [object_id], {"updated": now})
-	broadcast_event(crm_id, "object/update", {
-		"crm": crm_id, "id": object_id,
-		"parent": parent if a.input("parent") != None else row["parent"],
-		"class": new_class if new_class and new_class != row["class"] else row["class"],
-		"user": a.user.identity.id,
-		"updated": now
-	})
-	# After the parent: a subscriber applying a value stamps the object with its
-	# own time, which an object/update sent after it would then lose to.
-	values_broadcast(crm_id, changes, a.user.identity.id)
-
-	return {"data": {"success": True}}
+	return respond(a, do_object_update(crm_id, crm, {"object": object_id, "parent": a.input("parent"), "class": a.input("class")}, a.user.identity.id))
 
 def action_object_delete(a):
 
@@ -3079,36 +4540,17 @@ def action_object_delete(a):
 		result = forward_to_owner(a, crm_id, "object/delete", {
 			"crm": crm_id, "object": object_id,
 		})
-		if result and object_id:
-			# Attachments too. The owner's path clears them in
-			# delete_object_cascade; this branch mirrors that cleanup by hand
-			# and had every table but this one, so a subscriber's copy of the
-			# object went away while its attachment rows and files stayed.
-			attachment_clear(object_id)
-			row_remove("values", "object=?", [object_id])
-			row_remove("watchers", "object=?", [object_id])
-			delete_object_comments(object_id, crm_id)
-			row_remove("links", "source=? or target=?", [object_id, object_id])
-			row_remove("objects", "id=?", [object_id])
+		# Bound to this CRM, as an update is: the owner's answer says nothing
+		# about an object another of this user's CRMs holds.
+		if result and object_id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+			delete_object_local(crm_id, object_id)
 		return result
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
-		return
-
-	row = mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	# Cascade delete this object and all its children
-	delete_object_cascade(crm_id, object_id, a.user.identity.id)
-
-	return {"data": {"success": True}}
+	return respond(a, do_object_delete(crm_id, crm, {"object": object_id}, a.user.identity.id))
 
 def action_object_move(a):
 	"""Quick action to move object to a new status and/or rank (for drag-drop)."""
@@ -3131,292 +4573,225 @@ def action_object_move(a):
 
 	object_id = a.input("object")
 
+	# The column (field and value; clear empties it, an empty value keeps it),
+	# the lane, the parent and the place a drop names, as the owner's
+	# do_object_move takes them.
+	params = {
+		"crm": crm_id, "object": object_id,
+		"field": a.input("field") or "", "value": a.input("value"),
+		"rank": a.input("rank"),
+	}
+	rf, rv = row_input(a.input("row"))
+	if rf:
+		params["row"] = {"field": rf, "value": rv}
+	parent = a.input("parent")
+	if parent != None:
+		params["parent"] = parent
+	sp = a.input("scope")
+	if sp == None:
+		sp = parent
+	if sp != None:
+		params["scope"] = sp
+	for side in ["after", "before"]:
+		if a.input(side):
+			params[side] = a.input(side)
+	if a.input("promote") == "true":
+		params["promote"] = "true"
+	if a.input("clear") == "true":
+		params["clear"] = "true"
+
 	if crm["owner"] != 1:
-		params = {
-			"crm": crm_id, "object": object_id,
-			"field": a.input("field") or "", "value": a.input("value"),
-			"rank": a.input("rank"),
-		}
-		rf, rv = row_input(a.input("row"))
-		if rf:
-			params["row"] = {"field": rf, "value": rv}
-		parent = a.input("parent")
-		if parent != None:
-			params["parent"] = parent
-		sp = a.input("scope")
-		if sp == None:
-			sp = parent
-		if sp != None:
-			params["scope"] = sp
-		if a.input("promote") == "true":
-			params["promote"] = "true"
 		result = forward_to_owner(a, crm_id, "object/move", params)
-		if result and object_id:
-			now = mochi.time.now()
-			field = a.input("field") or ""
-			value = a.input("value")
-			rank = a.input("rank")
-			if value:
-				row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
-			# Before the rank: the key is placed among the new parent's children.
-			if parent != None:
-				row_set("objects", "id=?", [object_id], {"parent": parent, "updated": now})
-			if rank:
-				old_value_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field)
-				old_value = old_value_row["value"] if old_value_row else ""
-				target_value = value if value else old_value
-				# Fractional key between the neighbours at the drop slot (#53): one
-				# write, converges under multi-master — no whole-scope renumber.
-				new_key = rank_move_key(crm_id, object_id, field, target_value, sp, int(rank))
-				row_set("objects", "id=?", [object_id], {"rank": new_key, "updated": now})
-			if rf:
-				row_merge("values", ["object", "field"], {"object": object_id, "field": rf, "value": rv})
-			if a.input("promote") == "true":
-				row_set("objects", "id=?", [object_id], {"parent": '', "updated": now})
-			row_set("objects", "id=?", [object_id], {"updated": now})
+		if result and object_id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+			move_answer(crm_id, object_id, result.get("data"))
 		return result
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
-		return
+	return respond(a, do_object_move(crm_id, crm, params, a.user.identity.id))
 
-	row = mochi.db.row("select id, class, rank, parent from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		a.error.label(404, "errors.object_not_found")
-		return
-	if a.input("promote") == "true" and not promotable(crm_id, object_id, row["class"]):
-		a.error.label(400, "errors.parent_hierarchy_disallowed")
-		return
-
-	old_rank = row["rank"]
-	obj_class = row["class"]
-	field = a.input("field") or ""
-	value = a.input("value")  # New column value
-	new_rank = a.input("rank")
-
-	# Every value the move writes is checked before it changes anything.
-	row_field, row_value = row_input(a.input("row"))
-	invalid = move_check(crm_id, obj_class, field, value, row_field, row_value)
-	if invalid:
-		a.error.label(400, invalid["key"], **(invalid.get("args") or {}))
-		return
-
-	# A drop into another parent's children at a position: the new parent and
-	# the place among its children go in one move, not an update and then a
-	# move. A promote is the same change to the top level, so not both.
-	parent = a.input("parent")
-	if parent != None and a.input("promote") == "true":
-		a.error.label(400, "errors.invalid_value")
-		return
-	parent_changed = False
+# object_move(crm_id, row, move, user_id, notify=False) -> the answer, or
+# {"error", "code", "args"}: move the object row names (its id) as a move action
+# or a forwarded one asks. move holds the field and value of the column it goes
+# into (clear empties it, an empty value keeps it), its lane as lane and row,
+# the parent it goes under (None keeps it) or promote to the top level, and its
+# place (move_rank): after and before, the objects it was dropped between, or
+# rank, a position within scope, which is the parent when none is named. The
+# object's id, class and parent are read again under the lock, since a move or
+# an update beside this one may have changed them since row was read, and the
+# promote's hierarchy, every value the move writes (move_check), whether the
+# parent changes and the activity's old values are judged on what it holds
+# then, before anything is written. The parent, the values, the lane and the
+# keys are written in one transaction, under the write lock its keys are minted
+# under, so a failure leaves no change subscribers are not told of; they are
+# told before it commits (events_commit). notify tells the owner of the values
+# it wrote (values_notify), once it has. The answer names
+# the parent and values the move wrote and every key, with the owner's time and
+# the object's version for the move (version_take).
+def object_move(crm_id, row, move, user_id, notify=False):
+	object_id = row["id"]
+	field = move["field"]
+	parent = move["parent"]
+	scope = move["scope"] if move["scope"] != None else parent
+	now = change_time()
 	changes = []
+	events = []
+	if parent:
+		reparent_hold()
+	handle = rank_transaction(object_id)
+	versions = {}
+	row = handle.row("select id, class, parent from objects where id=? and crm=?", object_id, crm_id)
+	if not row:
+		handle.rollback()
+		return {"error": "errors.object_not_found", "code": 404}
+	if move["promote"] and not promotable(crm_id, row, handle):
+		handle.rollback()
+		return {"error": "errors.parent_hierarchy_disallowed", "code": 400}
+	invalid = move_check(crm_id, row["class"], field, move["value"], move["lane"], move["row"], move["clear"], handle) or move_place_check(object_id, move["after"], move["before"])
+	if invalid:
+		handle.rollback()
+		return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
+	parent_changed = False
 	if parent != None:
-		problem = object_reparent(crm_id, row, parent, a.user.identity.id, mochi.time.now(), changes)
+		problem = object_reparent(crm_id, row, parent, user_id, now, changes, versions, handle, events)
 		if problem:
-			a.error.label(problem[1], problem[0])
-			return
+			handle.rollback()
+			return {"error": problem[0], "code": problem[1]}
 		parent_changed = parent != row["parent"]
 
-	# Get old field value
-	old_value_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field)
-	old_value = old_value_row["value"] if old_value_row else ""
-
-	# Determine target value (use provided or keep current)
-	target_value = value if value else old_value
+	# The value it moves into: none for a clear, the one sent, or its own, which
+	# the reparent above may have given it.
+	current = handle.row("select value from \"values\" where object=? and field=?", object_id, field)
+	old_value = current["value"] if current else ""
+	target_value = "" if move["clear"] else (move["value"] if move["value"] else old_value)
+	# Fault point "fail/column": the owner keeps the object's value whatever
+	# the move asks, as a broken owner may.
+	if development("fail/column", False):
+		target_value = old_value
 	value_changed = old_value != target_value
-
-	# Handle field value change
 	if value_changed:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": target_value})
-		log_activity(object_id, a.user.identity.id, "updated", field, old_value, target_value)
+		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": target_value}, handle)
+		log_activity(object_id, user_id, "updated", field, old_value, target_value, handle, events)
 
-	# Handle rank change
-	scope_parent = a.input("scope")
-	if scope_parent == None:
-		scope_parent = parent
-	# Handle rank change. Fractional key between the neighbours at the drop slot
-	# (#53): one write, converges under multi-master — no whole-scope renumber.
-	if a.input("rank") != None:
-		new_key = rank_move_key(crm_id, object_id, field, target_value, scope_parent, int(new_rank))
-		row_set("objects", "id=?", [object_id], {"rank": new_key})
-	elif value_changed:
-		# Moving to a new column without a specific rank — append to its end.
-		# Anchor on the crm-wide max for a globally-unique key (see rank_after_all);
-		# crm-max >= the column's last, so it still lands last.
-		new_key = rank_after_all(crm_id, object_id)
-		row_set("objects", "id=?", [object_id], {"rank": new_key})
-	# Handle row field change (for swimlane drag-drop)
-	row_changed = False
-	if row_field:
-		old_row_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, row_field)
-		old_row_value = old_row_row["value"] if old_row_row else ""
-		if old_row_value != row_value:
-			row_merge("values", ["object", "field"], {"object": object_id, "field": row_field, "value": row_value})
-			log_activity(object_id, a.user.identity.id, "updated", row_field, old_row_value, row_value)
-			row_changed = True
+	# The lane, for a drop in a board's swimlane
+	lane = move["lane"]
+	lane_changed = False
+	if lane:
+		current = handle.row("select value from \"values\" where object=? and field=?", object_id, lane)
+		old_lane = current["value"] if current else ""
+		if old_lane != move["row"]:
+			row_merge("values", ["object", "field"], {"object": object_id, "field": lane, "value": move["row"]}, handle)
+			log_activity(object_id, user_id, "updated", lane, old_lane, move["row"], handle, events)
+			lane_changed = True
 
-	# Handle promote (clear parent — for child dragged to different column/row)
-	promote = a.input("promote") == "true"
-	if promote:
-		old_parent_row = mochi.db.row("select parent from objects where id=?", object_id)
-		old_parent = old_parent_row["parent"] if old_parent_row else ""
+	# A promote clears the parent, for a child dragged to a column or lane
+	if move["promote"]:
+		current = handle.row("select parent from objects where id=?", object_id)
+		old_parent = current["parent"] if current else ""
 		if old_parent:
-			row_set("objects", "id=?", [object_id], {"parent": '', "updated": mochi.time.now()})
-			log_activity(object_id, a.user.identity.id, "moved", "parent", old_parent, "")
+			row_set("objects", "id=?", [object_id], {"parent": ""}, handle)
+			log_activity(object_id, user_id, "moved", "parent", old_parent, "", handle, events)
 			parent = ""
 			parent_changed = True
 
-	now = mochi.time.now()
-	row_set("objects", "id=?", [object_id], {"updated": now})
+	ranks = move_rank(crm_id, object_id, {
+		"field": field, "value": target_value, "lane": lane, "row": move["row"], "parent": scope, "class": row["class"],
+	}, {"after": move["after"], "before": move["before"], "rank": move["rank"]}, value_changed, versions, handle)
 
-	# Subscribers learn a new parent the way object/update tells them of one.
-	if parent_changed:
-		broadcast_event(crm_id, "object/update", {
-			"crm": crm_id, "id": object_id, "parent": parent,
-			"class": row["class"], "user": a.user.identity.id, "updated": now,
-		})
-	# Cascade status/row changes to the descendants that take them
+	# Cascade the column and lane to the descendants that take them
 	updated_values = {}
 	if value_changed:
 		updated_values[field] = target_value
-	if row_changed:
-		updated_values[row_field] = row_value
+	if lane_changed:
+		updated_values[lane] = move["row"]
 	if updated_values:
-		values_cascade(crm_id, get_all_descendants(object_id), updated_values, mochi.time.now(), changes)
-	values_broadcast(crm_id, changes, a.user.identity.id)
+		values_cascade(crm_id, get_all_descendants(object_id, 0, handle), updated_values, now, changes, versions, handle)
+	row_set("objects", "id=?", [object_id], {"updated": now}, handle)
+	# A move counts as a change of the object whatever it wrote, as its time
+	# moves on.
+	version = version_take(versions, object_id, handle)
+	final = handle.row("select parent from objects where id=?", object_id)
+
+	# Subscribers learn a new parent the way object/update tells them of one.
+	if parent_changed:
+		events.append({"event": "object/update", "data": {
+			"crm": crm_id, "id": object_id, "parent": final["parent"],
+			"class": row["class"], "user": user_id, "updated": now, "version": version,
+		}})
+	values_broadcast(crm_id, changes, user_id, events)
 	if updated_values:
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id,
-			"values": updated_values, "user": a.user.identity.id
-		})
+		events.append({"event": "values/update", "data": {
+			"crm": crm_id, "id": object_id, "updated": now,
+			"values": updated_values, "user": user_id, "version": version,
+		}})
+	# The keys the move wrote: the moved object's, with the time it changed, and
+	# any a tied neighbour or a spread took.
+	for r in ranks:
+		if r["id"] == object_id:
+			r["updated"] = now
+	rank_broadcast(crm_id, ranks, now, user_id, events)
+	events_commit(crm_id, events, handle)
+	if notify:
+		values_notify(crm_id, object_id, user_id, updated_values, version)
 
-	# Only the moved object's fractional key changed (#53), so broadcast just that
-	# one row — no whole-scope read, no N-row replication. event_object_ranks
-	# applies each entry by id, so a single-element list converges everywhere.
-	if a.input("rank") != None:
-		moved = mochi.db.row("select rank from objects where id=? and crm=?", object_id, crm_id)
-		if moved:
-			broadcast_event(crm_id, "object/ranks", {
-				"crm": crm_id,
-				"ranks": [{"id": object_id, "rank": moved["rank"]}],
-				"user": a.user.identity.id,
-			})
+	# The values the move wrote on the object, those its new parent gave it
+	# first, for the subscriber that forwarded it to write as they are.
+	written = {}
+	for change in changes:
+		if change["id"] == object_id:
+			written.update(change["values"])
+	if field:
+		written[field] = target_value
+	if lane:
+		written[lane] = move["row"]
+	return {"success": True, "ranks": ranks, "updated": now, "parent": final["parent"], "values": written, "version": version}
 
-	return {"data": {"success": True}}
+# move_answer(crm_id, object_id, answer): write to this copy what the owner's
+# answer to a forwarded move says it wrote: the object's parent and values and
+# every key, with the owner's time, so this copy's updated does not run ahead of
+# the owner's next object/update. With the object's version, each object is
+# written only past the copy's version for it (answer_claim, and ranks_apply
+# for the keys of the others); from an owner that predates versions, only when
+# the answer is no older than the copy's time. An owner that predates naming
+# the parent and values it wrote may not have written those asked for, so
+# nothing is written: its broadcasts bring the move.
+def move_answer(crm_id, object_id, answer):
+	answer = answer if type(answer) == "dict" else {}
+	now = owner_time(answer.get("updated"))
+	if not now or type(answer.get("parent")) != "string" or type(answer.get("values")) != "dict":
+		return
+	version = owner_version(answer.get("version"))
+	handle = mochi.db.transaction()
+	if version != None:
+		ranks = []
+		changes = {"parent": answer["parent"], "updated": now}
+		for r in sequence(answer.get("ranks")):
+			if type(r) == "dict" and r.get("id") == object_id:
+				if rank_valid(r.get("rank")):
+					changes["rank"] = r["rank"]
+			else:
+				ranks.append(r)
+		if answer_claim(crm_id, object_id, version, True, handle):
+			answer_values(crm_id, object_id, answer["values"], handle)
+			row_set("objects", "id=? and crm=?", [object_id, crm_id], changes, handle)
+	else:
+		ranks = answer.get("ranks")
+		local = handle.row("select updated from objects where id=? and crm=?", object_id, crm_id)
+		if local and (local["updated"] or 0) <= now:
+			answer_values(crm_id, object_id, answer["values"], handle)
+			row_set("objects", "id=? and crm=?", [object_id, crm_id], {"parent": answer["parent"], "updated": now}, handle)
+	# The keys the owner wrote, any it untied or spread, so this copy orders the
+	# objects as the owner does.
+	missing = ranks_apply(crm_id, ranks, now, True, handle)[1]
+	handle.commit()
+	if missing:
+		resync_defer(crm_id, False, 0)
 
 # ============================================================================
 # Value Actions
 # ============================================================================
-
-# values_submitted(a, fields) -> {field: value}: the field values a values/set
-# request carries. Route parameters share a.input's namespace and win over a
-# missing body key, so a field whose id is "object" or "crm" used to read the
-# route's value and store it. Only the request's own keys count: the JSON body
-# when there is one, else the form or query.
-def values_submitted(a, fields):
-	values = {}
-	body = json.decode(a.body, None) if a.body else None
-	if type(body) == "dict":
-		for field_id in fields:
-			if field_id in body and body[field_id] != None:
-				values[field_id] = str(body[field_id])
-		return values
-	for field_id in fields:
-		items = a.inputs(field_id)
-		if items:
-			values[field_id] = items[0]
-	return values
-
-def action_values_set(a):
-	"""Set multiple field values at once."""
-
-	crm_id = resolve_crm(a)
-	if not crm_id:
-		a.error.label(400, "errors.crm_id_required")
-		return
-
-	crm = get_crm(crm_id)
-	if not crm:
-		a.error.label(404, "errors.crm_not_found")
-		return
-
-	object_id = a.input("object")
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
-		return
-
-	row = mochi.db.row("select id, class from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	# Get valid fields for this class
-	valid_fields = {}
-	field_types = {}
-	field_rows = mochi.db.rows("select id, name, fieldtype from fields where crm=? and class=?", crm_id, row["class"]) or []
-	for f in field_rows:
-		valid_fields[f["id"]] = f["name"]
-		field_types[f["id"]] = f["fieldtype"]
-
-	if crm["owner"] != 1:
-		values = values_submitted(a, valid_fields)
-		result = forward_to_owner(a, crm_id, "values/set", {
-			"crm": crm_id, "object": object_id, "values": values,
-		})
-		if result:
-			for field_id, value in values.items():
-				row_merge("values", ["object", "field"], {"object": object_id, "field": field_id, "value": value})
-		return result
-
-	if not check_crm_access(a.user.identity.id, crm_id, "write"):
-		a.error.label(403, "errors.access_denied")
-		return
-
-	now = mochi.time.now()
-	changes = []
-
-	# Process each field the request carries
-	for field_id, new_value in values_submitted(a, valid_fields).items():
-		if len(str(new_value)) > 50000:
-			a.error.label(400, "errors.value_too_long")
-			return
-		invalid = validate_field_value(crm_id, row["class"], field_id, new_value)
-		if invalid:
-			a.error.label(400, invalid["key"], **(invalid.get("args") or {}))
-			return
-		# Get old value
-		old_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field_id)
-		old_value = old_row["value"] if old_row else ""
-
-		if str(new_value) != old_value:
-			row_merge("values", ["object", "field"], {"object": object_id, "field": field_id, "value": str(new_value)})
-			log_activity(object_id, a.user.identity.id, "updated", field_id, old_value, str(new_value))
-			changes.append(field_id)
-
-	if changes:
-		row_set("objects", "id=?", [object_id], {"updated": now})
-		# Collect changed values for broadcast
-		changed_values = {}
-		for fid in changes:
-			val = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, fid)
-			if val:
-				changed_values[fid] = val["value"]
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id, "values": changed_values,
-			"user": a.user.identity.id
-		})
-		# Auto-watch assigned users
-		for fid in changes:
-			if field_types.get(fid) == "user":
-				assigned = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, fid)
-				if assigned and assigned["value"]:
-					row_merge("watchers", ["object", "user"], {"object": object_id, "user": assigned["value"], "created": now})
-
-	return {"data": {"success": True, "changed": changes}}
 
 def action_value_set(a):
 	"""Set a single field value."""
@@ -3436,64 +4811,80 @@ def action_value_set(a):
 			"crm": crm_id, "object": a.input("object"),
 			"field": a.input("field"), "value": a.input("value") or "",
 		})
-		if result:
-			# Update local cache so subsequent reads reflect the change
-			row_merge("values", ["object", "field"], {"object": a.input("object"), "field": a.input("field"), "value": a.input("value") or ""})
+		# Update local cache so subsequent reads reflect the change, for an
+		# object this CRM holds: the owner's answer says nothing of another's.
+		if result and mochi.db.exists("select 1 from objects where id=? and crm=?", a.input("object"), crm_id):
+			values_answer(crm_id, a.input("object"), result.get("data"), {a.input("field"): a.input("value") or ""})
 		return result
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	object_id = a.input("object")
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
+	return respond(a, do_value_set(crm_id, crm, {"object": a.input("object"), "field": a.input("field"), "value": a.input("value") or ""}, a.user.identity.id))
+
+# values_write(crm_id, object_id, values, user_id) -> (written, version, now):
+# write values ({field: value}, each checked already) to the object in one
+# transaction, logging each that changes and raising the object's version once
+# for the change (version_take); subscribers are told before it commits
+# (events_commit), in one values/update with the owner's time and the version.
+# written holds the values that changed, and version is None when none did.
+def values_write(crm_id, object_id, values, user_id):
+	now = mochi.time.now()
+	events = []
+	written = {}
+	version = None
+	handle = mochi.db.transaction()
+	for field, value in values.items():
+		old = handle.row("select value from \"values\" where object=? and field=?", object_id, field)
+		old_value = old["value"] if old else ""
+		if value == old_value:
+			continue
+		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle)
+		log_activity(object_id, user_id, "updated", field, old_value, value, handle, events)
+		written[field] = value
+	if written:
+		row_set("objects", "id=?", [object_id], {"updated": now}, handle)
+		version = version_take({}, object_id, handle)
+		events.append({"event": "values/update", "data": {
+			"crm": crm_id, "id": object_id, "values": written,
+			"user": user_id, "updated": now, "version": version,
+		}})
+	events_commit(crm_id, events, handle)
+	return written, version, now
+
+# values_watch(object_id, written, types, now): have each user a value set
+# assigns, in a user field ({field: fieldtype} in types), watch the object.
+def values_watch(object_id, written, types, now):
+	for field, value in written.items():
+		if types.get(field) == "user" and value:
+			row_merge("watchers", ["object", "user"], {"object": object_id, "user": value, "created": now})
+
+# values_answer(crm_id, object_id, answer, sent): write to this copy what the
+# owner's answer to a forwarded value set says it wrote, past the copy's
+# version for the object (answer_claim) with the owner's time. An owner that
+# predates naming them is taken to have written the values sent.
+def values_answer(crm_id, object_id, answer, sent):
+	answer = answer if type(answer) == "dict" else {}
+	written = answer.get("values")
+	if type(written) != "dict":
+		# Each value meets the rule the owner applied (validate_field_value)
+		# against this copy's design, and the replica's own (value_write).
+		row = mochi.db.row("select class from objects where id=? and crm=?", object_id, crm_id)
+		for field, value in sent.items():
+			if row and validate_field_value(crm_id, row["class"], field, value) == None:
+				value_write(crm_id, object_id, field, value)
 		return
-
-	field_id = a.input("field")
-	if not field_id:
-		a.error.label(400, "errors.field_id_required")
+	version = owner_version(answer.get("version"))
+	if version == None:
 		return
-
-	row = mochi.db.row("select id, class from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	# Verify field exists for this class
-	field_row = mochi.db.row("select id, fieldtype from fields where crm=? and class=? and id=?", crm_id, row["class"], field_id)
-	if not field_row:
-		a.error.label(400, "errors.invalid_field_for_this_class")
-		return
-
-	new_value = a.input("value") or ""
-	if len(new_value) > 50000:
-		a.error.label(400, "errors.value_too_long")
-		return
-
-	invalid = validate_field_value(crm_id, row["class"], field_id, new_value)
-	if invalid:
-		a.error.label(400, invalid["key"], **(invalid.get("args") or {}))
-		return
-
-	# Get old value
-	old_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field_id)
-	old_value = old_row["value"] if old_row else ""
-
-	if str(new_value) != old_value:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field_id, "value": str(new_value)})
-		now = mochi.time.now()
-		row_set("objects", "id=?", [object_id], {"updated": now})
-		log_activity(object_id, a.user.identity.id, "updated", field_id, old_value, str(new_value))
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id,
-			"values": {field_id: str(new_value)}, "user": a.user.identity.id
-		})
-		# Auto-watch assigned user
-		if field_row["fieldtype"] == "user" and str(new_value):
-			row_merge("watchers", ["object", "user"], {"object": object_id, "user": str(new_value), "created": now})
-
-	return {"data": {"success": True}}
+	handle = mochi.db.transaction()
+	if answer_claim(crm_id, object_id, version, True, handle):
+		answer_values(crm_id, object_id, written, handle)
+		updated = owner_time(answer.get("updated"))
+		if updated:
+			row_set("objects", "id=?", [object_id], {"updated": updated}, handle)
+	handle.commit()
 
 # ============================================================================
 # Link Actions
@@ -3549,65 +4940,15 @@ def action_link_create(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "object": a.input("object"), "target": a.input("target"), "linktype": a.input("linktype")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "link/create", {
-			"crm": crm_id, "object": a.input("object"),
-			"target": a.input("target"), "linktype": a.input("linktype"),
-		})
+		return forward_to_owner(a, crm_id, "link/create", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	object_id = a.input("object")
-	if not object_id:
-		a.error.label(400, "errors.object_id_required")
-		return
-
-	target_id = a.input("target")
-	if not target_id:
-		a.error.label(400, "errors.target_object_is_required")
-		return
-
-	linktype = a.input("linktype")
-	if not linktype:
-		a.error.label(400, "errors.link_type_is_required")
-		return
-
-	if linktype not in ["blocks", "relates", "duplicates"]:
-		a.error.label(400, "errors.invalid_link_type")
-		return
-
-	# Verify both objects exist in same crm
-	source_row = mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id)
-	target_row = mochi.db.row("select id from objects where id=? and crm=?", target_id, crm_id)
-
-	if not source_row or not target_row:
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	if object_id == target_id:
-		a.error.label(400, "errors.cannot_link_object_to_itself")
-		return
-
-	# Check if link already exists
-	existing = mochi.db.exists("select 1 from links where source=? and target=? and linktype=?", object_id, target_id, linktype)
-	if existing:
-		a.error.label(400, "errors.link_already_exists")
-		return
-
-	now = mochi.time.now()
-	row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": object_id, "target": target_id, "linktype": linktype, "created": now})
-
-	log_activity(object_id, a.user.identity.id, "linked", linktype, "", target_id)
-
-	broadcast_event(crm_id, "link/create", {
-		"crm": crm_id, "source": object_id,
-		"target": target_id, "linktype": linktype, "created": now,
-		"user": a.user.identity.id
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_link_create(crm_id, crm, params, a.user.identity.id))
 
 def action_link_delete(a):
 
@@ -3621,35 +4962,15 @@ def action_link_delete(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "object": a.input("object"), "target": a.input("target"), "linktype": a.input("linktype")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "link/delete", {
-			"crm": crm_id, "object": a.input("object"),
-			"target": a.input("target"), "linktype": a.input("linktype"),
-		})
+		return forward_to_owner(a, crm_id, "link/delete", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	object_id = a.input("object")
-	target_id = a.input("target")
-	linktype = a.input("linktype")
-
-	if not object_id or not target_id or not linktype:
-		a.error.label(400, "errors.object_target_and_linktype_are_required")
-		return
-
-	if linktype not in ["blocks", "relates", "duplicates"]:
-		a.error.label(400, "errors.invalid_link_type")
-		return
-
-	row_remove("links", "crm=? and source=? and target=? and linktype=?", [crm_id, object_id, target_id, linktype])
-	broadcast_event(crm_id, "link/delete", {
-		"crm": crm_id, "source": object_id,
-		"target": target_id, "linktype": linktype, "user": a.user.identity.id
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_link_delete(crm_id, crm, params, a.user.identity.id))
 
 # Build a recursive comment tree for an object
 def object_comments(crm_id, object_id, parent_id, depth):
@@ -3680,19 +5001,22 @@ def comment_tree(children, parent_id, depth):
 		out.append(row)
 	return out
 
-# Recursively delete a comment and all its children and attachments
+# Delete a comment and every reply beneath it, with their attachments. The
+# thread is collected first, each comment once, so a chain of parents a peer
+# made loop is walked once rather than without end.
 def delete_comment_tree(comment_id, crm_id):
 	# Only ever touch a comment whose object is in this crm - guards every caller
 	# (event_comment_delete, do_comment_delete) against a cross-crm comment id or
 	# a cross-crm parent pointer dragging another crm's comments into the delete.
-	if not mochi.db.exists("select 1 from comments c join objects o on c.object=o.id where c.id=? and o.crm=?", comment_id, crm_id):
+	# Replies are those on the same object.
+	row = mochi.db.row("select c.object as object from comments c join objects o on c.object=o.id where c.id=? and o.crm=?", comment_id, crm_id)
+	if not row:
 		return
-	children = mochi.db.rows("select id from comments where parent=?", comment_id) or []
-	for child in children:
-		delete_comment_tree(child["id"], crm_id)
-	for att in (attachment_list(comment_id, crm_id, "comment") or []):
-		attachment_delete(att["id"])
-	row_remove("comments", "id=?", [comment_id])
+	order = tree_collect("select id from comments where parent=? and object=?", comment_id, row["object"], mochi.db.row("select count(*) as n from comments where object=?", row["object"])["n"])
+	for id in reversed(order):
+		for att in (attachment_list(id, crm_id, "comment") or []):
+			attachment_delete(att["id"])  # attachment-ok: a comment tree bound to the CRM above, deleted by a gated caller
+		row_remove("comments", "id=?", [id])
 # Delete all comments and their attachments for an object
 def delete_object_comments(object_id, crm_id, preserve=False):
 	comments = mochi.db.rows("select id from comments where object=?", object_id) or []
@@ -3706,7 +5030,7 @@ def delete_crm_comment_attachments(crm_id):
 	) or []
 	for c in comments:
 		for att in (attachment_list(c["id"], crm_id, "comment") or []):
-			attachment_delete(att["id"])
+			attachment_delete(att["id"])  # attachment-ok: purge_crm's, for a CRM being purged
 
 # ============================================================================
 # Person asset proxy (avatar, banner, favicon, style, information)
@@ -3835,11 +5159,13 @@ def action_comment_create(a):
 	object_id = a.input("object")
 	content = a.input("content")
 	parent = a.input("parent") or ""
+	# The people the comment mentions, by id, where the client names them.
+	mentions = mentions_input(a.input("mentions"))
 
 	if not content or not content.strip():
 		a.error.label(400, "errors.content_is_required")
 		return
-	if len(content) > 50000:
+	if check_length(content, 50000):
 		a.error.label(400, "errors.content_too_long")
 		return
 
@@ -3859,6 +5185,8 @@ def action_comment_create(a):
 		# Fire-and-forget to crm owner with attachment metadata
 		submit_data = {"id": comment_id, "object": object_id, "parent": parent,
 			 "content": content.strip(), "name": a.user.identity.name}
+		if mentions != None:
+			submit_data["mentions"] = mentions
 		if attachments:
 			submit_data["attachments"] = [{"id": att["id"], "name": att["name"], "size": att["size"], "content_type": att.get("type", ""), "rank": att.get("rank", 0), "created": att.get("created", now)} for att in attachments]
 		mochi.message.send(
@@ -3919,7 +5247,7 @@ def action_comment_create(a):
 	if attachments:
 		comment_event["attachments"] = [{"id": att["id"], "name": att["name"], "size": att["size"], "content_type": att.get("type", ""), "rank": att.get("rank", 0), "created": att.get("created", now)} for att in attachments]
 	broadcast_event(crm_id, "comment/create", comment_event)
-	notify_mentions(object_id, crm_id, content, a.user.identity.id, a.user.identity.name)
+	notify_mentions(object_id, crm_id, content, a.user.identity.id, a.user.identity.name, comment_id, mentions)
 
 	return {"data": {
 		"id": comment_id, "parent": parent,
@@ -3940,59 +5268,24 @@ def action_comment_update(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
-	object_id = a.input("object")
-	comment_id = a.input("comment")
-	content = a.input("content")
-
-	if content and len(content) > 50000:
+	params = {"crm": crm_id, "object": a.input("object"), "comment": a.input("comment"), "content": a.input("content")}
+	# An edit names nobody new (notify_mentions tells only a comment's first
+	# text), so the list its client sends is checked and carried, not used.
+	mentions = mentions_input(a.input("mentions"))
+	if mentions != None:
+		params["mentions"] = mentions
+	if params["content"] and check_length(params["content"], 50000):
 		a.error.label(400, "errors.content_too_long")
 		return
 
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "comment/update", {
-			"crm": crm_id, "object": object_id,
-			"comment": comment_id, "content": content,
-		})
+		return forward_to_owner(a, crm_id, "comment/update", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "comment"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	if not object_id or not comment_id:
-		a.error.label(400, "errors.object_and_comment_id_required")
-		return
-
-	# The object must belong to the CRM access was checked against: binding the
-	# comment to the object alone lets the pair name another crm, so a caller could
-	# edit comments anywhere and the broadcast would go to the wrong crm.
-	# comment/create binds the same way.
-	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	comment = mochi.db.row("select * from comments where id=? and object=?", comment_id, object_id)
-	if not comment:
-		a.error.label(404, "errors.comment_not_found")
-		return
-
-	# Only author can edit
-	if comment["author"] != a.user.identity.id:
-		a.error.label(403, "errors.cannot_edit_others_comment")
-		return
-
-	if not content or not content.strip():
-		a.error.label(400, "errors.content_is_required")
-		return
-
-	now = mochi.time.now()
-	row_set("comments", "id=?", [comment_id], {"content": content.strip(), "edited": now})
-	broadcast_event(crm_id, "comment/update", {
-		"crm": crm_id, "object": object_id,
-		"id": comment_id, "content": content.strip(), "edited": now,
-		"user": a.user.identity.id
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_comment_update(crm_id, crm, params, a.user.identity.id))
 
 def action_comment_delete(a):
 
@@ -4017,9 +5310,10 @@ def action_comment_delete(a):
 		if result and result.get("error") == "errors.comment_not_found":
 			# The owner has no such comment. A local copy by this user is a phantom (an
 			# optimistic write whose submit never arrived) that no remote delete can ever
-			# clear, so delete it locally (#466).
+			# clear, so delete it locally (#466): one on an object of this CRM, not
+			# of another of this user's.
 			comment = mochi.db.row("select * from comments where id=? and object=?", comment_id, object_id)
-			if comment and comment["author"] == a.user.identity.id:
+			if comment and comment["author"] == a.user.identity.id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 				delete_comment_tree(comment_id, crm_id)
 				return {"data": {"success": True}}
 			a.error.label(404, "errors.comment_not_found")
@@ -4030,33 +5324,7 @@ def action_comment_delete(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	if not object_id or not comment_id:
-		a.error.label(400, "errors.object_and_comment_id_required")
-		return
-
-	# Same binding as above: the object must be in the routed crm.
-	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-		a.error.label(404, "errors.object_not_found")
-		return
-
-	comment = mochi.db.row("select * from comments where id=? and object=?", comment_id, object_id)
-	if not comment:
-		a.error.label(404, "errors.comment_not_found")
-		return
-
-	# Only author can delete
-	if comment["author"] != a.user.identity.id:
-		a.error.label(403, "errors.cannot_delete_another_user_s_comment")
-		return
-
-	delete_comment_tree(comment_id, crm_id)
-
-	broadcast_event(crm_id, "comment/delete", {
-		"crm": crm_id, "object": object_id, "id": comment_id,
-		"user": a.user.identity.id
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_comment_delete(crm_id, crm, {"object": object_id, "comment": comment_id}, a.user.identity.id))
 
 # ============================================================================
 # Attachment Actions
@@ -4122,9 +5390,8 @@ def event_attachment_fetch(e):
 		member=in_crm)
 
 # Attachment pushed by a subscriber: the bytes arrive with the metadata, are
-# stored as our own, and the metadata fans out. Replaces attachment/submit's
-# metadata-only flow, which left the owner holding references it could not
-# reliably serve (#484); that handler stays for subscribers not yet upgraded.
+# stored as our own, and the metadata fans out. A metadata-only submission left
+# the owner holding references it could not reliably serve.
 def event_attachment_push(e):
 	crm_id = e.header("to")
 	crm = mochi.db.row("select * from crms where id=? and owner=1", crm_id)
@@ -4142,15 +5409,18 @@ def event_attachment_push(e):
 	if not mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id):
 		e.write({"status": "404"})
 		return
-	attachment = attachment_push_receive(e, object_id, creator=sender)
-	if not attachment:
+	# Only what this stream recorded: a file held for its set's commit, or a
+	# repeat of one already here, is not announced.
+	attachments = attachment_push_receive(e, object_id, creator=sender)
+	if not attachments:
 		return
 	now = mochi.time.now()
 	row_set("objects", "id=?", [object_id], {"updated": now})
-	log_activity(object_id, sender, "attached", "", "", attachment["name"])
+	for attachment in attachments:
+		log_activity(object_id, sender, "attached", "", "", attachment["name"])
 	broadcast_event(crm_id, "attachment/add", {
 		"crm": crm_id, "object": object_id,
-		"attachments": [{"id": attachment["id"], "name": attachment["name"], "size": attachment["size"], "content_type": attachment.get("type", ""), "rank": attachment.get("rank", 0), "created": attachment.get("created", now)}]
+		"attachments": [{"id": attachment["id"], "name": attachment["name"], "size": attachment["size"], "content_type": attachment.get("type", ""), "rank": attachment.get("rank", 0), "created": attachment.get("created", now)} for attachment in attachments]
 	}, exclude=sender)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
@@ -4199,7 +5469,7 @@ def action_attachment_create(a):
 			a.error.label(404, "errors.object_not_found")
 			return
 		# Save locally
-		attachments = attachment_save(a, object_id) or []
+		attachments = attachment_save(a, object_id) or []  # attachment-ok: the caller's own replica; the owner gates the push below on write access and the save is unwound if it refuses
 		if not attachments:
 			a.error.label(400, "errors.file_is_required")
 			return
@@ -4269,11 +5539,7 @@ def action_attachment_copy(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	result = do_attachment_copy(crm_id, crm, params, a.user.identity.id)
-	if result.get("error"):
-		a.error.label(result["code"], result["error"])
-		return
-	return {"data": result}
+	return respond(a, do_attachment_copy(crm_id, crm, params, a.user.identity.id))
 
 def action_attachment_delete(a):
 
@@ -4287,43 +5553,15 @@ def action_attachment_delete(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "object": a.input("object"), "attachment": a.input("attachment")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "attachment/delete", {
-			"crm": crm_id, "object": a.input("object"),
-			"attachment": a.input("attachment"),
-		})
+		return forward_to_owner(a, crm_id, "attachment/delete", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "write"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	object_id = a.input("object")
-	attachment_id = a.input("attachment")
-	if not attachment_id:
-		a.error.label(400, "errors.attachment_id_required")
-		return
-
-	if object_id:
-		if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-			a.error.label(404, "errors.object_not_found")
-			return
-
-	if not attachment_exists(attachment_id):
-		a.error.label(404, "errors.attachment_not_found")
-		return
-
-	if not attachment_in_crm(attachment_id, crm_id):
-		a.error.label(404, "errors.attachment_not_found")
-		return
-
-	attachment_delete(attachment_id)
-
-	# Broadcast delete to subscribers
-	broadcast_event(crm_id, "attachment/remove", {
-		"crm": crm_id, "attachment": attachment_id
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_attachment_delete(crm_id, crm, params, a.user.identity.id))
 
 # ============================================================================
 # Activity Actions
@@ -4375,7 +5613,7 @@ def action_activity_list(a):
 	for row in rows:
 		user = row["user"]
 		if user not in lookup["names"]:
-			lookup["names"][user] = person_name(user)
+			lookup["names"][user] = person_name(user, crm_id)
 		activities.append({
 			"id": row["id"],
 			"user": user,
@@ -4424,7 +5662,7 @@ def activity_display(entry, lookup):
 				name = lookup["options"].get(field, {}).get(value, "")
 			elif definition["fieldtype"] == "user":
 				if value not in lookup["names"]:
-					lookup["names"][value] = person_name(value)
+					lookup["names"][value] = person_name(value, lookup["crm"])
 				name = lookup["names"][value]
 			elif definition["fieldtype"] == "object":
 				name = activity_title(value, lookup)
@@ -4520,31 +5758,18 @@ def action_watcher_remove(a):
 # View Actions
 # ============================================================================
 
-def action_view_list(a):
-
-	crm_id, crm = require_crm(a)
-	if not crm_id:
-		return
-
-	views = mochi.db.rows(
-		"select id, name, viewtype, filter, columns, rows, sort, direction, rank, border from views where crm=? order by rank, name",
-		crm_id
-	) or []
-
-	# Batch-fetch view classes and fields
-	all_view_classes = mochi.db.rows("select view, class from view_classes where crm=?", crm_id) or []
-	vc_map = {}
-	for vc in all_view_classes:
-		vc_map.setdefault(vc["view"], []).append(vc["class"])
-	all_view_fields = mochi.db.rows("select view, field from view_fields where crm=? order by rank", crm_id) or []
-	vf_map = {}
-	for vf in all_view_fields:
-		vf_map.setdefault(vf["view"], []).append(vf["field"])
-	for v in views:
-		v["classes"] = vc_map.get(v["id"], [])
-		v["fields"] = ",".join(vf_map.get(v["id"], []))
-
-	return {"data": {"views": views}}
+# view_payload(crm_id, view_id) -> the view/create and view/update broadcast:
+# the view as stored, in the shape the schema and the dump give a view (its
+# fields and classes comma-joined, its rank included), with the CRM. Read back
+# after the write, so the live event and a resync cannot differ. None when the
+# view is gone.
+def view_payload(crm_id, view_id):
+	row = mochi.db.row("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border, show from views where crm=? and id=?", crm_id, view_id)
+	if not row:
+		return None
+	view = schema_shape(crm_id, "views", [dict(row)])[0]
+	view["crm"] = crm_id
+	return view
 
 # view_classes_invalid(crm_id, csv): does a comma-separated class list name a
 # class the CRM does not have? The junction row carries a foreign key, so an
@@ -4585,99 +5810,17 @@ def action_view_create(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "name": a.input("name")}
+	for key in VIEW_ATTRIBUTES:
+		params[key] = a.input(key) or ""
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "view/create", {
-			"crm": crm_id, "name": a.input("name"),
-			"viewtype": a.input("viewtype") or "board",
-			"filter": a.input("filter") or "",
-			"columns": a.input("columns") or "",
-			"rows": a.input("rows") or "",
-			"fields": a.input("fields") or "",
-			"sort": a.input("sort") or "",
-			"direction": a.input("direction") or "asc",
-			"classes": a.input("classes") or "",
-			"border": a.input("border") or "",
-		})
+		return forward_to_owner(a, crm_id, "view/create", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	name = a.input("name")
-	if not name or not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
-	if len(name) > 100:
-		a.error.label(400, "errors.name_too_long")
-		return
-
-	# Cap the view-config strings, matching do_view_create's P2P path so the
-	# owner-side entry point can't store unbounded values either.
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(a.input(vf), 10000):
-			a.error.label(400, "errors.value_too_long")
-			return
-
-	viewtype = a.input("viewtype") or "board"
-	if viewtype not in ["board", "list"]:
-		a.error.label(400, "errors.invalid_view_type")
-		return
-
-	# Generate view ID from name
-	view_id = structural_id(name)
-	if not view_id:
-		a.error.label(400, "errors.invalid_name")
-		return
-
-	# Check if ID already exists
-	existing = mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id)
-	if existing:
-		a.error.label(400, "errors.view_name_taken")
-		return
-
-	filter_str = a.input("filter") or ""
-	columns = a.input("columns") or ""
-	if viewtype == "board" and not columns:
-		a.error.label(400, "errors.columns_field_is_required_for_board_views")
-		return
-	rows = a.input("rows") or ""
-	view_classes = a.input("classes") or ""
-	if view_classes_invalid(crm_id, view_classes):
-		a.error.label(400, "errors.class_not_found")
-		return
-	fields = a.input("fields") or view_fields_default(crm_id, view_classes)
-	sort = a.input("sort") or ""
-	direction = a.input("direction") or "asc"
-	border = a.input("border") or ""
-
-	# Assign next rank
-	next_rank = mochi.db.row("select coalesce(max(rank), -1) + 1 as r from views where crm=?", crm_id)
-	rank = next_rank["r"] if next_rank else 0
-
-	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border})
-
-	# Add fields to junction table
-	for i, field in enumerate(fields.split(",")):
-		if field.strip():
-			row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-
-	# Add classes to junction table
-	if view_classes:
-		for cls_id in [c.strip() for c in view_classes.split(",") if c.strip()]:
-			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-
-	broadcast_event(crm_id, "view/create", {
-		"crm": crm_id, "id": view_id, "name": name.strip(),
-		"viewtype": viewtype, "filter": filter_str, "columns": columns,
-		"rows": rows, "fields": fields, "sort": sort, "direction": direction,
-		"border": border
-	})
-
-	return {"data": {
-		"id": view_id,
-		"name": name.strip(),
-		"viewtype": viewtype
-	}}
+	return respond(a, do_view_create(crm_id, crm, params))
 
 def action_view_update(a):
 
@@ -4691,103 +5834,19 @@ def action_view_update(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "view": a.input("view")}
+	for k in ["name"] + VIEW_ATTRIBUTES:
+		if a.input(k) != None:
+			params[k] = a.input(k)
+
 	if crm["owner"] != 1:
-		params = {"crm": crm_id, "view": a.input("view")}
-		for k in ["name", "viewtype", "filter", "columns", "rows", "fields", "sort", "direction", "classes", "border"]:
-			if a.input(k) != None:
-				params[k] = a.input(k)
 		return forward_to_owner(a, crm_id, "view/update", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	view_id = a.input("view")
-	if not view_id:
-		a.error.label(400, "errors.view_id_required")
-		return
-
-	view = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if not view:
-		a.error.label(404, "errors.view_not_found")
-		return
-
-	# Cap the view-config strings, matching do_view_update's P2P path so the
-	# owner-side entry point can't store unbounded values either.
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(a.input(vf), 10000):
-			a.error.label(400, "errors.value_too_long")
-			return
-	if view_classes_invalid(crm_id, a.input("classes")):
-		a.error.label(400, "errors.class_not_found")
-		return
-
-	# Update fields if provided
-	name = a.input("name")
-	viewtype = a.input("viewtype")
-	filter_str = a.input("filter")
-	columns = a.input("columns")
-	rows = a.input("rows")
-	fields = a.input("fields")
-	sort = a.input("sort")
-	direction = a.input("direction")
-
-	if a.input("name") != None and name.strip() != "":
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"name": name.strip()})
-	if a.input("viewtype") != None and viewtype != "":
-		if viewtype not in ["board", "list"]:
-			a.error.label(400, "errors.invalid_view_type")
-			return
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"viewtype": viewtype})
-	if a.input("filter") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"filter": filter_str})
-	if a.input("columns") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"columns": columns})
-	if a.input("rows") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rows": rows})
-	if a.input("fields") != None:
-		# Delete existing fields and insert new ones
-		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-		for i, field in enumerate(fields.split(",")):
-			if field.strip():
-				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if a.input("sort") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"sort": sort})
-	if a.input("direction") != None and direction != "":
-		if direction not in ["asc", "desc"]:
-			a.error.label(400, "errors.invalid_direction")
-			return
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"direction": direction})
-	border = a.input("border")
-	if a.input("border") != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"border": border})
-	# Update view classes if provided (comma-separated list of class IDs, empty string = all classes)
-	view_classes_input = a.input("classes")
-	if a.input("classes") != None:
-		# Delete existing view classes
-		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-		# Insert new view classes
-		if view_classes_input:
-			cls_ids = [c.strip() for c in view_classes_input.split(",") if c.strip()]
-			for cls_id in cls_ids:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-
-	# Read back updated view for broadcast
-	updated = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if updated:
-		# Get fields from junction table
-		view_fields = mochi.db.rows("select field from view_fields where crm=? and view=? order by rank", crm_id, view_id) or []
-		updated_fields = ",".join([vf["field"] for vf in view_fields])
-		broadcast_event(crm_id, "view/update", {
-			"crm": crm_id, "id": view_id,
-			"name": updated["name"], "viewtype": updated["viewtype"],
-			"filter": updated["filter"], "columns": updated["columns"],
-			"rows": updated["rows"], "fields": updated_fields,
-			"sort": updated["sort"], "direction": updated["direction"],
-			"rank": updated["rank"], "border": updated["border"]
-		})
-
-	return {"data": {"success": True}}
+	return respond(a, do_view_update(crm_id, crm, params))
 
 def action_view_delete(a):
 
@@ -4810,23 +5869,7 @@ def action_view_delete(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	view_id = a.input("view")
-	if not view_id:
-		a.error.label(400, "errors.view_id_required")
-		return
-
-	# Don't allow deleting the last view
-	count = mochi.db.row("select count(*) as cnt from views where crm=?", crm_id)
-	if count and count["cnt"] <= 1:
-		a.error.label(400, "errors.cannot_delete_the_last_view")
-		return
-
-	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-	row_remove("views", "crm=? and id=?", [crm_id, view_id])
-	broadcast_event(crm_id, "view/delete", {"crm": crm_id, "id": view_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_view_delete(crm_id, crm, {"view": a.input("view")}))
 
 def action_view_reorder(a):
 
@@ -4840,40 +5883,19 @@ def action_view_reorder(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "order": a.input("order") or ""}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "view/reorder", {
-			"crm": crm_id, "order": a.input("order") or "",
-		})
+		return forward_to_owner(a, crm_id, "view/reorder", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	# Get order (comma-separated view IDs)
-	order_str = a.input("order") or ""
-	order = [v.strip() for v in order_str.split(",") if v.strip()]
-
-	# Update rank for each view
-	for i, view_id in enumerate(order):
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rank": i})
-
-	broadcast_event(crm_id, "view/reorder", {"crm": crm_id, "order": order})
-
-	return {"data": {"success": True}}
+	return respond(a, do_view_reorder(crm_id, crm, params))
 
 # ============================================================================
 # Type Actions
 # ============================================================================
-
-def action_class_list(a):
-
-	crm_id, crm = require_crm(a)
-	if not crm_id:
-		return
-
-	classes = mochi.db.rows("select id, name, rank, title from classes where crm=? order by rank", crm_id) or []
-
-	return {"data": {"classes": classes}}
 
 def action_class_create(a):
 
@@ -4887,52 +5909,15 @@ def action_class_create(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "name": a.input("name")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "class/create", {
-			"crm": crm_id, "name": a.input("name"),
-		})
+		return forward_to_owner(a, crm_id, "class/create", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	name = a.input("name")
-	if not name or not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
-	if len(name) > 100:
-		a.error.label(400, "errors.name_too_long")
-		return
-
-	# Generate class ID from name
-	class_id = structural_id(name)
-	if not class_id:
-		a.error.label(400, "errors.invalid_name")
-		return
-
-	# Check if ID already exists
-	existing = mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id)
-	if existing:
-		a.error.label(400, "errors.class_name_taken")
-		return
-
-	# Get max rank
-	max_rank = mochi.db.row("select max(rank) as m from classes where crm=?", crm_id)
-	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
-
-	row_merge("classes", ["crm", "id"], {"crm": crm_id, "id": class_id, "name": name.strip(), "rank": rank, "title": "title"})
-
-	# Add default title field
-	row_merge("fields", ["crm", "class", "id"], {"crm": crm_id, "class": class_id, "id": "title", "name": mochi.app.label("field.title"), "fieldtype": "text", "flags": "required,sort", "rank": 0})
-
-	# Set hierarchy to allow root by default
-	row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": class_id, "parent": ""})
-
-	broadcast_event(crm_id, "class/create", {
-		"crm": crm_id, "id": class_id, "name": name.strip(), "rank": rank, "title": "title"
-	})
-
-	return {"data": {"id": class_id, "name": name.strip(), "rank": rank}}
+	return respond(a, do_class_create(crm_id, crm, params))
 
 def action_class_update(a):
 
@@ -4963,41 +5948,10 @@ def action_class_update(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.type_id_required")
-		return
-
-	class_row = mochi.db.row("select * from classes where crm=? and id=?", crm_id, class_id)
-	if not class_row:
-		a.error.label(404, "errors.class_not_found")
-		return
-
-	name = a.input("name")
-	if check_length(name, 100):
-		a.error.label(400, "errors.name_too_long")
-		return
-	if name != None and not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
 	# a.input returns None for a field the client omitted and "" for the "None"
-	# option in the title picker, so the two have to be told apart: testing
-	# truthiness alone made clearing the title a silent no-op.
-	title_input = a.input("title")
-	if title_input != None and title_input != "":
-		if not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, title_input):
-			a.error.label(400, "errors.field_not_found")
-			return
-	if name:
-		row_set("classes", "crm=? and id=?", [crm_id, class_id], {"name": name.strip()})
-	if title_input != None:
-		row_set("classes", "crm=? and id=?", [crm_id, class_id], {"title": title_input})
-	broadcast_event(crm_id, "class/update", {
-		"crm": crm_id, "id": class_id, "name": name or class_row["name"],
-		"title": title_input if title_input != None else class_row["title"]
-	})
-
-	return {"data": {"success": True}}
+	# option in the title picker, so the two are told apart: "" clears the
+	# title.
+	return respond(a, do_class_update(crm_id, crm, {"class": a.input("class"), "name": a.input("name"), "title": a.input("title")}))
 
 def action_class_delete(a):
 
@@ -5011,59 +5965,25 @@ def action_class_delete(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "class/delete", {
-			"crm": crm_id, "class": a.input("class"),
-		})
+		return forward_to_owner(a, crm_id, "class/delete", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.class_id_required")
-		return
-
-	# Check if there are objects of this class
-	has_objects = mochi.db.exists("select 1 from objects where crm=? and class=?", crm_id, class_id)
-	if has_objects:
-		a.error.label(400, "errors.class_in_use")
-		return
-
-	# Delete in dependency order. view_classes has a foreign key to
-	# classes(crm, id), so its rows MUST go before the class row or the delete
-	# fails with "FOREIGN KEY constraint failed". hierarchy rows where this
-	# class is a parent have no FK but would be left dangling, so clear them too.
-	row_remove("options", "crm=? and class=?", [crm_id, class_id])
-	row_remove("fields", "crm=? and class=?", [crm_id, class_id])
-	row_remove("view_classes", "crm=? and class=?", [crm_id, class_id])
-	row_remove("hierarchy", "crm=? and class=?", [crm_id, class_id])
-	row_remove("hierarchy", "crm=? and parent=?", [crm_id, class_id])
-	row_remove("classes", "crm=? and id=?", [crm_id, class_id])
-	broadcast_event(crm_id, "class/delete", {"crm": crm_id, "id": class_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_class_delete(crm_id, crm, params))
 
 # ============================================================================
 # Hierarchy Actions
 # ============================================================================
 
-def action_hierarchy_get(a):
-
-	crm_id, crm = require_crm(a)
-	if not crm_id:
-		return
-
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.type_id_required")
-		return
-
-	parents = mochi.db.rows("select parent from hierarchy where crm=? and class=?", crm_id, class_id) or []
-	parent_list = [p["parent"] for p in parents]
-
-	return {"data": {"parents": parent_list}}
+# hierarchy_parents(crm_id, class_id) -> the parents the class's rules name as
+# stored ("" for the top level), read back after a write so subscribers are
+# sent what the owner holds: a submitted parent naming no class is skipped.
+def hierarchy_parents(crm_id, class_id):
+	return [h["parent"] for h in mochi.db.rows("select parent from hierarchy where crm=? and class=?", crm_id, class_id) or []]
 
 def action_hierarchy_set(a):
 
@@ -5077,76 +5997,19 @@ def action_hierarchy_set(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "parents": a.input("parents")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "hierarchy/set", {
-			"crm": crm_id, "class": a.input("class"),
-			"parents": a.input("parents"),
-		})
+		return forward_to_owner(a, crm_id, "hierarchy/set", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.type_id_required")
-		return
-
-	class_row = mochi.db.row("select id from classes where crm=? and id=?", crm_id, class_id)
-	if not class_row:
-		a.error.label(404, "errors.type_not_found")
-		return
-
-	# Get parents list (comma-separated)
-	# Empty string in list means "can be root" (no parent required)
-	# "_none_" means no parents allowed (empty list)
-	parents_str = a.input("parents")
-	if parents_str == None or parents_str == "_none_":
-		parents = []
-	elif parents_str == "":
-		# Empty string input means "can be root"
-		parents = [""]
-	else:
-		parents = [p.strip() for p in parents_str.split(",")]
-
-	# Delete existing hierarchy
-	row_remove("hierarchy", "crm=? and class=?", [crm_id, class_id])
-	# Insert new hierarchy entries
-	for parent in parents:
-		# Verify parent class exists (unless it's empty string for root)
-		if parent and parent != "":
-			parent_exists = mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, parent)
-			if not parent_exists:
-				continue  # Skip invalid parents
-		row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": class_id, "parent": parent})
-
-	broadcast_event(crm_id, "hierarchy/set", {
-		"crm": crm_id, "class": class_id, "parents": parents
-	})
-
-	return {"data": {"success": True}}
+	return respond(a, do_hierarchy_set(crm_id, crm, params))
 
 # ============================================================================
 # Field Actions
 # ============================================================================
-
-def action_field_list(a):
-
-	crm_id, crm = require_crm(a)
-	if not crm_id:
-		return
-
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.class_id_required")
-		return
-
-	fields = mochi.db.rows(
-		"select id, name, fieldtype, flags, multi, rank, min, max, pattern, minlength, maxlength, prefix, suffix, format, card, position, rows from fields where crm=? and class=? order by rank",
-		crm_id, class_id
-	) or []
-
-	return {"data": {"fields": fields}}
 
 def action_field_create(a):
 
@@ -5160,71 +6023,20 @@ def action_field_create(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {
+		"crm": crm_id, "class": a.input("class"),
+		"name": a.input("name"), "fieldtype": a.input("fieldtype") or "text",
+		"flags": a.input("flags") or "", "multi": a.input("multi") or "0",
+		"card": a.input("card") or "1", "rows": a.input("rows") or "1",
+	}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "field/create", {
-			"crm": crm_id, "class": a.input("class"),
-			"name": a.input("name"), "fieldtype": a.input("fieldtype") or "text",
-			"flags": a.input("flags") or "", "multi": a.input("multi") or "0",
-			"card": a.input("card") or "1", "rows": a.input("rows") or "1",
-		})
+		return forward_to_owner(a, crm_id, "field/create", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.type_id_required")
-		return
-
-	class_row = mochi.db.row("select id from classes where crm=? and id=?", crm_id, class_id)
-	if not class_row:
-		a.error.label(404, "errors.type_not_found")
-		return
-
-	name = a.input("name")
-	if not name or not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
-	if len(name) > 100:
-		a.error.label(400, "errors.name_too_long")
-		return
-
-	fieldtype = a.input("fieldtype") or "text"
-	if fieldtype not in ["text", "number", "date", "enumerated", "user", "object", "checkbox", "checklist"]:
-		a.error.label(400, "errors.invalid_field_type")
-		return
-
-	# Generate field ID from name
-	field_id = structural_id(name)
-	if not field_id:
-		a.error.label(400, "errors.invalid_name")
-		return
-
-	# Check if ID already exists
-	existing = mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if existing:
-		a.error.label(400, "errors.a_field_with_this_name_already_exists")
-		return
-
-	# Get max rank
-	max_rank = mochi.db.row("select max(rank) as m from fields where crm=? and class=?", crm_id, class_id)
-	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
-
-	flags = a.input("flags") or ""
-	multi = 1 if a.input("multi") == "1" or a.input("multi") == "true" else 0
-	card = 1 if a.input("card") != "0" and a.input("card") != "false" else 0
-	rows = safe_int(a.input("rows"), 1)
-
-	row_merge("fields", ["crm", "class", "id"], {"crm": crm_id, "class": class_id, "id": field_id, "name": name.strip(), "fieldtype": fieldtype, "flags": flags, "multi": multi, "rank": rank, "card": card, "rows": rows})
-
-	broadcast_event(crm_id, "field/create", {
-		"crm": crm_id, "class": class_id, "id": field_id,
-		"name": name.strip(), "fieldtype": fieldtype, "flags": flags,
-		"multi": multi, "rank": rank, "card": card, "rows": rows
-	})
-
-	return {"data": {"id": field_id, "name": name.strip(), "fieldtype": fieldtype, "rank": rank}}
+	return respond(a, do_field_create(crm_id, crm, params))
 
 def action_field_update(a):
 
@@ -5238,126 +6050,19 @@ def action_field_update(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field")}
+	for k in FIELD_ATTRIBUTES:
+		if a.input(k) != None:
+			params[k] = a.input(k)
+
 	if crm["owner"] != 1:
-		params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field")}
-		for k in FIELD_ATTRIBUTES:
-			if a.input(k) != None:
-				params[k] = a.input(k)
 		return forward_to_owner(a, crm_id, "field/update", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	field_row = mochi.db.row("select * from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if not field_row:
-		a.error.label(404, "errors.field_not_found")
-		return
-
-	# Update fields if provided
-	update_data = {"crm": crm_id, "class": class_id, "id": field_id}
-
-	# The P2P twin caps every attribute; this path stored them unbounded.
-	if check_length(a.input("name"), 100):
-		a.error.label(400, "errors.name_too_long")
-		return
-	if check_length(a.input("flags"), 200) or check_length(a.input("id"), 100):
-		a.error.label(400, "errors.value_too_long")
-		return
-	for k in ["min", "max", "pattern", "prefix", "suffix", "format", "position"]:
-		if check_length(a.input(k), 1000):
-			a.error.label(400, "errors.value_too_long")
-			return
-
-	if a.input("name") != None:
-		name = a.input("name").strip()
-		if not name:
-			a.error.label(400, "errors.name_is_required")
-			return
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"name": name})
-		update_data["name"] = name
-	if a.input("flags") != None:
-		flags = a.input("flags")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"flags": flags})
-		update_data["flags"] = flags
-	if a.input("multi") != None:
-		multi_val = 1 if a.input("multi") in ("1", "true") else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"multi": multi_val})
-		update_data["multi"] = multi_val
-	if a.input("card") != None:
-		card_val = 1 if a.input("card") in ("1", "true") else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"card": card_val})
-		update_data["card"] = card_val
-	if a.input("min") != None:
-		min_val = a.input("min")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"min": min_val})
-		update_data["min"] = min_val
-	if a.input("max") != None:
-		max_val = a.input("max")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"max": max_val})
-		update_data["max"] = max_val
-	if a.input("pattern") != None:
-		pattern = a.input("pattern")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"pattern": pattern})
-		update_data["pattern"] = pattern
-	if a.input("minlength") != None:
-		minlength = safe_int(a.input("minlength"))
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"minlength": minlength})
-		update_data["minlength"] = minlength
-	if a.input("maxlength") != None:
-		maxlength = safe_int(a.input("maxlength"))
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"maxlength": maxlength})
-		update_data["maxlength"] = maxlength
-	if a.input("prefix") != None:
-		prefix = a.input("prefix")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"prefix": prefix})
-		update_data["prefix"] = prefix
-	if a.input("suffix") != None:
-		suffix = a.input("suffix")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"suffix": suffix})
-		update_data["suffix"] = suffix
-	if a.input("format") != None:
-		format_str = a.input("format")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"format": format_str})
-		update_data["format"] = format_str
-	if a.input("position") != None:
-		position = a.input("position")
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"position": position})
-		update_data["position"] = position
-	if a.input("rows") != None:
-		rows_val = safe_int(a.input("rows"), 1)
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rows": rows_val})
-		update_data["rows"] = rows_val
-
-	# Rename field ID if requested
-	if a.input("id") != None:
-		new_id = a.input("id").strip().lower()
-		if not new_id:
-			a.error.label(400, "errors.field_id_cannot_be_empty")
-			return
-		if new_id != field_id:
-			# Validate: lowercase alphanumeric + underscores only
-			for ch in new_id.elems():
-				if ch != "_" and not ch.isalnum():
-					a.error.label(400, "errors.invalid_field_id")
-					return
-			# Check for duplicates
-			if mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
-				a.error.label(400, "errors.a_field_with_this_id_already_exists")
-				return
-			rename_field_id(crm_id, class_id, field_id, new_id)
-			update_data["previous"] = field_id
-			update_data["id"] = new_id
-
-	broadcast_event(crm_id, "field/update", update_data)
-
-	return {"data": {"success": True}}
+	return respond(a, do_field_update(crm_id, crm, params))
 
 def action_field_delete(a):
 
@@ -5381,16 +6086,7 @@ def action_field_delete(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	field_remove(crm_id, class_id, field_id)
-	broadcast_event(crm_id, "field/delete", {"crm": crm_id, "class": class_id, "id": field_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_field_delete(crm_id, crm, {"class": a.input("class"), "field": a.input("field")}))
 
 def action_field_reorder(a):
 
@@ -5404,55 +6100,19 @@ def action_field_reorder(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "order": a.input("order") or ""}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "field/reorder", {
-			"crm": crm_id, "class": a.input("class"),
-			"order": a.input("order") or "",
-		})
+		return forward_to_owner(a, crm_id, "field/reorder", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	if not class_id:
-		a.error.label(400, "errors.type_id_required")
-		return
-
-	# Get order (comma-separated field IDs)
-	order_str = a.input("order") or ""
-	order = [f.strip() for f in order_str.split(",") if f.strip()]
-
-	# Update rank for each field
-	for i, field_id in enumerate(order):
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rank": i})
-
-	broadcast_event(crm_id, "field/reorder", {"crm": crm_id, "class": class_id, "order": order})
-
-	return {"data": {"success": True}}
+	return respond(a, do_field_reorder(crm_id, crm, params))
 
 # ============================================================================
 # Option Actions
 # ============================================================================
-
-def action_option_list(a):
-
-	crm_id, crm = require_crm(a)
-	if not crm_id:
-		return
-
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	options = mochi.db.rows(
-		"select id, name, colour, icon, rank from options where crm=? and class=? and field=? order by rank",
-		crm_id, class_id, field_id
-	) or []
-
-	return {"data": {"options": options}}
 
 def action_option_create(a):
 
@@ -5466,74 +6126,20 @@ def action_option_create(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {
+		"crm": crm_id, "class": a.input("class"),
+		"field": a.input("field"), "name": a.input("name"),
+		"colour": a.input("colour") or "#94a3b8",
+		"icon": a.input("icon") or "",
+	}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "option/create", {
-			"crm": crm_id, "class": a.input("class"),
-			"field": a.input("field"), "name": a.input("name"),
-			"colour": a.input("colour") or "#94a3b8",
-			"icon": a.input("icon") or "",
-		})
+		return forward_to_owner(a, crm_id, "option/create", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
-
-	# Verify field exists and is enumerated
-	field_row = mochi.db.row("select fieldtype from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if not field_row:
-		a.error.label(404, "errors.field_not_found")
-		return
-	if field_row["fieldtype"] != "enumerated":
-		a.error.label(400, "errors.field_not_enumerated")
-		return
-
-	name = a.input("name")
-	if not name or not name.strip():
-		a.error.label(400, "errors.name_is_required")
-		return
-	if len(name) > 100:
-		a.error.label(400, "errors.name_too_long")
-		return
-
-	# Generate option ID from name
-	option_id = structural_id(name)
-	if not option_id:
-		a.error.label(400, "errors.invalid_name")
-		return
-
-	# Check if ID already exists
-	existing = mochi.db.exists("select 1 from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
-	if existing:
-		a.error.label(400, "errors.an_option_with_this_name_already_exists")
-		return
-
-	# Get max rank
-	max_rank = mochi.db.row("select max(rank) as m from options where crm=? and class=? and field=?", crm_id, class_id, field_id)
-	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
-
-	colour = a.input("colour") or "#94a3b8"
-	if len(colour) > 20:
-		a.error.label(400, "errors.colour_too_long")
-		return
-	icon = a.input("icon") or ""
-	if len(icon) > 100:
-		a.error.label(400, "errors.icon_too_long")
-		return
-
-	row_merge("options", ["crm", "class", "field", "id"], {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id, "name": name.strip(), "colour": colour, "icon": icon, "rank": rank})
-
-	broadcast_event(crm_id, "option/create", {
-		"crm": crm_id, "class": class_id, "field": field_id,
-		"id": option_id, "name": name.strip(), "colour": colour, "icon": icon, "rank": rank
-	})
-
-	return {"data": {"id": option_id, "name": name.strip(), "colour": colour, "rank": rank}}
+	return respond(a, do_option_create(crm_id, crm, params))
 
 def action_option_update(a):
 
@@ -5559,50 +6165,7 @@ def action_option_update(a):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	option_id = a.input("option")
-	if not class_id or not field_id or not option_id:
-		a.error.label(400, "errors.option_id_required")
-		return
-
-	option_row = mochi.db.row("select * from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
-	if not option_row:
-		a.error.label(404, "errors.option_not_found")
-		return
-
-	name = a.input("name")
-	colour = a.input("colour")
-	icon = a.input("icon")
-
-	if a.input("name") != None:
-		if not name or not name.strip():
-			a.error.label(400, "errors.name_is_required")
-			return
-		if len(name) > 100:
-			a.error.label(400, "errors.name_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"name": name.strip()})
-	if a.input("colour") != None:
-		if len(colour) > 20:
-			a.error.label(400, "errors.colour_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"colour": colour})
-	if a.input("icon") != None:
-		if len(icon) > 100:
-			a.error.label(400, "errors.icon_too_long")
-			return
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"icon": icon})
-	update_data = {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id}
-	if a.input("name") != None:
-		update_data["name"] = name.strip()
-	if a.input("colour") != None:
-		update_data["colour"] = colour
-	if a.input("icon") != None:
-		update_data["icon"] = icon
-	broadcast_event(crm_id, "option/update", update_data)
-
-	return {"data": {"success": True}}
+	return respond(a, do_option_update(crm_id, crm, {"class": a.input("class"), "field": a.input("field"), "option": a.input("option"), "name": a.input("name"), "colour": a.input("colour"), "icon": a.input("icon")}))
 
 def action_option_delete(a):
 
@@ -5616,27 +6179,15 @@ def action_option_delete(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field"), "option": a.input("option")}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "option/delete", {
-			"crm": crm_id, "class": a.input("class"),
-			"field": a.input("field"), "option": a.input("option"),
-		})
+		return forward_to_owner(a, crm_id, "option/delete", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	option_id = a.input("option")
-	if not class_id or not field_id or not option_id:
-		a.error.label(400, "errors.option_id_required")
-		return
-
-	row_remove("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id])
-	broadcast_event(crm_id, "option/delete", {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id})
-
-	return {"data": {"success": True}}
+	return respond(a, do_option_delete(crm_id, crm, params))
 
 def action_option_reorder(a):
 
@@ -5650,35 +6201,16 @@ def action_option_reorder(a):
 		a.error.label(404, "errors.crm_not_found")
 		return
 
+	params = {"crm": crm_id, "class": a.input("class"), "field": a.input("field"), "order": a.input("order") or ""}
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "option/reorder", {
-			"crm": crm_id, "class": a.input("class"),
-			"field": a.input("field"), "order": a.input("order") or "",
-		})
+		return forward_to_owner(a, crm_id, "option/reorder", params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "design"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	class_id = a.input("class")
-	field_id = a.input("field")
-	if not class_id or not field_id:
-		a.error.label(400, "errors.type_and_field_id_required")
-		return
+	return respond(a, do_option_reorder(crm_id, crm, params))
 
-	# Get order (comma-separated option IDs)
-	order_str = a.input("order") or ""
-	order = [o.strip() for o in order_str.split(",") if o.strip()]
-
-	# Update sort order for each option
-	for i, option_id in enumerate(order):
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"rank": i})
-
-	broadcast_event(crm_id, "option/reorder", {"crm": crm_id, "class": class_id, "field": field_id, "order": order})
-
-	return {"data": {"success": True}}
-
-# Search for crms in the directory
 # crm_url_parse(url) -> (server, crm_id): the server and CRM segment of a URL
 # of the form [https://]host/crm/<id>[/...] or host/crm/?crm=<id>. server
 # carries the protocol (https:// when the URL names none); both are "" when
@@ -5721,7 +6253,7 @@ def crm_remote_probe(server, crm_id):
 	peer = mochi.remote.peer(server)
 	if not peer:
 		return None
-	response = mochi.remote.request(crm_id, "crm", "information", {"crm": crm_id}, peer)
+	response = remote_request(crm_id, "information", {"crm": crm_id}, peer)
 	if not response or response.get("error"):
 		return None
 	return {
@@ -5732,13 +6264,14 @@ def crm_remote_probe(server, crm_id):
 		"location": server,
 	}
 
+# Search for crms in the directory
 def action_search(a):
 
 	search = a.input("search")
 	if not search:
 		a.error.label(400, "errors.no_search_entered")
 		return
-	if len(search) > 500:
+	if check_length(search, 500):
 		a.error.label(400, "errors.search_query_too_long")
 		return
 
@@ -5792,16 +6325,12 @@ def action_groups(a):
 	return {"data": {"groups": groups}}
 
 # ============================================================================
-# Notification Actions
-# ============================================================================
-
-# ============================================================================
 # Remote CRMs (Subscribe)
 # ============================================================================
 
-# Public endpoint: resolve a crm fingerprint to basic info
-# Used by remote servers to resolve fingerprints during search
-# Probe a remote crm by URL without subscribing
+# Probe a remote CRM by URL without subscribing: a mochi://<peer>/<crm> share
+# link or a CRM's web address, answered with what its owner's information
+# event says of it, for the signed-in user who pasted it.
 def action_probe(a):
 
 	url = a.input("url")
@@ -5826,7 +6355,7 @@ def action_probe(a):
 		if not mochi.text.valid(link_peer, "peer") or not mochi.text.valid(link_crm, "entity"):
 			a.error.label(400, "errors.invalid_data")
 			return
-		response = mochi.remote.request(link_crm, "crm", "information", {"crm": link_crm}, link_peer)
+		response = remote_request(link_crm, "information", {"crm": link_crm}, link_peer)
 		if not response or response.get("error"):
 			remote_error(a, response, 404)
 			return
@@ -5856,7 +6385,7 @@ def action_probe(a):
 	if not peer:
 		a.error.label(502, "errors.unable_to_connect_to_server")
 		return
-	response = mochi.remote.request(crm_id, "crm", "information", {"crm": crm_id}, peer)
+	response = remote_request(crm_id, "information", {"crm": crm_id}, peer)
 	if not response or response.get("error"):
 		remote_error(a, response, 404)
 		return
@@ -5909,20 +6438,13 @@ def action_recommendations(a):
 # List the built-in crm templates (from app assets) for the create-crm and
 # design-import pickers.
 def action_templates(a):
-	if not a.user:
-		a.error.label(401, "errors.not_logged_in")
-		return
 	templates = get_templates(user_language(a))
 	return {"data": {"templates": templates.values()}}
 
-# Subscribe to a remote crm
 # Produce a mochi://<server-peer>/<crm> share link for a CRM the caller owns.
 # The link conveys location only - the subscriber still needs an explicit view
 # grant (event_subscribe checks check_crm_access) (#209).
 def action_share(a): # crm_share
-	if not a.user:
-		a.error.label(401, "errors.not_logged_in")
-		return
 	crm_id = a.input("crm")
 	if not mochi.text.valid(crm_id, "entity"):
 		a.error.label(400, "errors.invalid_data")
@@ -5932,6 +6454,13 @@ def action_share(a): # crm_share
 		return
 	peer = mochi.server.id()
 	return {"data": {"link": "mochi://" + peer + "/" + crm_id, "peer": peer, "crm": crm_id}}
+
+# owner_peer(server) -> the peer serving the owner's server, or None. Fault
+# point "fail/reach": the owner's server is out of reach.
+def owner_peer(server):
+	if development("fail/reach", False):
+		return None
+	return mochi.remote.peer(server)
 
 def action_subscribe(a):
 	user_id = a.user.identity.id
@@ -5947,7 +6476,7 @@ def action_subscribe(a):
 	if peer and not mochi.text.valid(peer, "peer"):
 		a.error.label(400, "errors.invalid_data")
 		return
-	if server and len(server) > 500:
+	if server and check_length(server, 500):
 		a.error.label(400, "errors.invalid_data")
 		return
 
@@ -5964,36 +6493,42 @@ def action_subscribe(a):
 	schema = None
 	if peer or server:
 		if not peer:
-			peer = mochi.remote.peer(server)
+			peer = owner_peer(server)
 		if not peer:
 			a.error.label(502, "errors.unable_to_connect_to_server")
 			return
-		response = mochi.remote.request(crm_id, "crm", "information", {"crm": crm_id}, peer)
+		response = remote_request(crm_id, "information", {"crm": crm_id}, peer)
 		if not response or response.get("error"):
 			remote_error(a, response, 404)
 			return
-		crm_name = response.get("name", "")
-		crm_desc = response.get("description", "")
+		crm_name, crm_desc = crm_metadata(response.get("name"), response.get("description")) or ("", "")
 		# Fetch schema so it is available before the frontend navigates
 		schema = schema_fetch(crm_id, peer, SCHEMA_START)
 	else:
-		# Use directory lookup when no server specified
+		# Use directory lookup when no server specified. Only a CRM's entry
+		# will do: any other entity (a person, a feed) would leave a replica
+		# that never fills.
 		directory = mochi.directory.get(crm_id)
-		if directory == None or len(directory) == 0:
+		if directory == None or len(directory) == 0 or directory.get("class") != "crm":
 			a.error.label(404, "errors.unable_to_find_crm_in_directory")
 			return
-		crm_name = directory.get("name", "")
-		crm_desc = ""
+		crm_name, crm_desc = crm_metadata(directory.get("name"), "") or ("", "")
 		server = directory.get("location", "")
-		# Fetch full info and schema from the resolved server
+		# Fetch full info and schema from the resolved server. It stops where
+		# the branch with a server does: a listing grants nothing, so an owner
+		# that refuses, or cannot be reached, leaves no replica that never
+		# fills.
 		if server:
-			peer = mochi.remote.peer(server)
-			if peer:
-				response = mochi.remote.request(crm_id, "crm", "information", {"crm": crm_id}, peer)
-				if response and not response.get("error"):
-					crm_name = response.get("name", crm_name)
-					crm_desc = response.get("description", "")
-				schema = schema_fetch(crm_id, peer, SCHEMA_START)
+			peer = owner_peer(server)
+			if not peer:
+				a.error.label(502, "errors.unable_to_connect_to_server")
+				return
+			response = remote_request(crm_id, "information", {"crm": crm_id}, peer)
+			if not response or response.get("error"):
+				remote_error(a, response, 404)
+				return
+			crm_name, crm_desc = crm_metadata(response.get("name"), response.get("description")) or (crm_name, "")
+			schema = schema_fetch(crm_id, peer, SCHEMA_START)
 
 	now = mochi.time.now()
 	fp = mochi.entity.fingerprint(crm_id) or ""
@@ -6020,11 +6555,17 @@ def action_subscribe(a):
 	# Apply the first part so the crm page has content at once, and leave the
 	# rest to a continuation straight away (a budget of 0): the client gives up
 	# on this request after 30 seconds, and each further part may take that
-	# long. The board shows its loading state until the last part lands.
+	# long. The board shows its loading state until the last part lands. The
+	# replica fills from its own pull: the owner sends the whole CRM on a
+	# subscribe only to a subscriber it has not sent it to within
+	# snapshot_seconds (event_subscribe), so a first part that could not be
+	# fetched now is pulled again once request_resync's throttle has passed.
 	if schema and not schema.get("error"):
 		pull = schema_begin(crm_id, False)
 		schema_claim(crm_id, pull)
 		insert_schema(crm_id, schema, peer, started, None, 0, 0, pull)
+	else:
+		resync_defer(crm_id, False, development("schema/late", SCHEMA_LATE))
 
 	return {"data": {"fingerprint": fp}}
 
@@ -6091,7 +6632,6 @@ def event_information(e):
 		"fingerprint": entity.get("fingerprint", mochi.entity.fingerprint(crm_id)),
 	})
 
-# Return the full crm schema (classes, fields, options, hierarchy, views)
 # attachments_many(ids, crm_id, kind) -> {id: [attachment]}: attachment_list_many
 # over any number of ids, all things of that kind, chunked to stay under
 # SQLite's parameter cap.
@@ -6100,6 +6640,23 @@ def attachments_many(ids, crm_id, kind="object"):
 	for start in range(0, len(ids), IN_CHUNK):
 		result.update(attachment_list_many(ids[start:start + IN_CHUNK], crm_id, kind))
 	return result
+
+# FIELD_COLUMNS: every column of a field row, the one list the dump, a schema
+# part, the sync batch and the replica's writers (field_row) carry, so a
+# constraint set on the owner reaches every copy however the copy learns the
+# design.
+FIELD_COLUMNS = ["class", "id", "name", "fieldtype", "flags", "multi", "rank", "min", "max", "pattern", "minlength", "maxlength", "prefix", "suffix", "format", "card", "position", "rows"]
+# The columns of FIELD_COLUMNS that hold whole numbers; the rest hold text.
+FIELD_NUMBERS = ["multi", "rank", "minlength", "maxlength", "card", "rows"]
+# The constraints and display affixes, which a field row from an owner sets
+# only when it carries them (field_limits).
+FIELD_LIMITS = ["min", "max", "pattern", "minlength", "maxlength", "prefix", "suffix", "format"]
+
+# roster(crm_id) -> [{id, name}]: the members of a CRM this user owns, its
+# owner's own identity first, as subscribers are sent them so their copies
+# name the people of the CRM (event_member_add).
+def roster(crm_id):
+	return [{"id": s["id"], "name": s["name"]} for s in mochi.db.rows("select id, name from subscribers where crm=? order by subscribed, rowid", crm_id) or []]
 
 # crm_dump(crm_id) -> dict: the whole CRM in the flat shape event_schema
 # streams - classes, fields, options, hierarchy as {class, parents} rows, views
@@ -6110,7 +6667,7 @@ def attachments_many(ids, crm_id, kind="object"):
 # five per object. send_crm_data reshapes it into the sync/batch form.
 def crm_dump(crm_id):
 	classes = mochi.db.rows("select id, name, rank, title from classes where crm=? order by rank", crm_id) or []
-	fields = mochi.db.rows("select class, id, name, fieldtype, flags, multi, rank, card, position, rows, min, max, pattern, minlength, maxlength from fields where crm=? order by class, rank", crm_id) or []
+	fields = mochi.db.rows("select " + ", ".join(FIELD_COLUMNS) + " from fields where crm=? order by class, rank", crm_id) or []
 	options = mochi.db.rows("select class, field, id, name, colour, icon, rank from options where crm=? order by class, field, rank", crm_id) or []
 	hierarchy = []
 	hierarchy_map = {}
@@ -6118,7 +6675,7 @@ def crm_dump(crm_id):
 		hierarchy_map.setdefault(h["class"], []).append(h["parent"])
 	for cls, parents in hierarchy_map.items():
 		hierarchy.append({"class": cls, "parents": parents})
-	views = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border from views where crm=? order by rank, name", crm_id) or []
+	views = mochi.db.rows("select id, name, viewtype, filter, columns, rows, sort, direction, rank, border, show from views where crm=? order by rank, id", crm_id) or []
 	vf_map = {}
 	for vf in mochi.db.rows("select view, field from view_fields where crm=? order by rank", crm_id) or []:
 		vf_map.setdefault(vf["view"], []).append(vf["field"])
@@ -6128,7 +6685,7 @@ def crm_dump(crm_id):
 	for v in views:
 		v["fields"] = ",".join(vf_map.get(v["id"], []))
 		v["classes"] = ",".join(vc_map.get(v["id"], []))
-	objects = mochi.db.rows("select id, class, parent, rank, created, updated from objects where crm=?", crm_id) or []
+	objects = mochi.db.rows("select id, class, parent, rank, created, updated, version from objects where crm=?", crm_id) or []
 	ids = [obj["id"] for obj in objects]
 	values_map = {}
 	comments_map = {}
@@ -6171,7 +6728,7 @@ def crm_dump(crm_id):
 SCHEMA_ROWS = 1000
 SCHEMA_BYTES = 8388608
 SCHEMA_START = {"list": "classes", "after": []}
-SCHEMA_LISTS = ["classes", "fields", "options", "hierarchy", "views", "objects", "values", "comments", "activity", "attachments", "links"]
+SCHEMA_LISTS = ["classes", "fields", "options", "hierarchy", "views", "objects", "values", "comments", "activity", "attachments", "links", "members"]
 # The most parts one pull follows, across its continuations. Core allows an
 # app 600 remote calls a minute to one target.
 SCHEMA_PARTS = 500
@@ -6185,11 +6742,67 @@ SCHEMA_TIME = 60
 # one: past request_resync's 60-second throttle, so the fresh pull is not
 # refused.
 SCHEMA_LATE = 61
+# The seconds the continuation of a pull that ran out of time waits before it
+# takes the rest.
+SCHEMA_WAIT = 0
 # How many holdings rows one statement writes or strikes out.
 SCHEMA_BATCH = 200
+
+# development(name, default) -> value: what a test sets for name on a
+# development server (mochi.development.value), so a flow can page a small
+# CRM, stop a pull short or bound an import without rewriting this file:
+# "schema/rows", "schema/parts", "schema/time", "schema/late" and
+# "schema/wait" (SCHEMA_*), "resync/throttle" (RESYNC_THROTTLE), "sync/chunk"
+# (SYNC_CHUNK), "ranks/spread" and "ranks/chunk" (RANK_*), "imports/maximum"
+# (IMPORT_MAXIMUM), and the fault points described where they are read, each
+# inert unless set. default everywhere else, and on a core from before it.
+def development(name, default):
+	return mochi.development.value(name, default) if hasattr(mochi, "development") else default
+
+# development_hold(name): wait the seconds a test sets for name before going
+# on, so a flow holds a race open at that point; at once where none is set.
+def development_hold(name):
+	development_wait(development(name, 0))
+
+# development_wait(seconds): go on once seconds have passed. Starlark has no
+# sleep, so the clock is read until then.
+def development_wait(seconds):
+	if seconds <= 0:
+		return
+	until = mochi.time.now() + seconds
+	for _ in range(100000000):
+		if mochi.time.now() >= until:
+			break
+
+# development_list(name) -> the comma-separated names a test sets for name.
+def development_list(name):
+	return [item.strip() for item in development(name, "").split(",") if item.strip()]
+
+# development_json(name) -> the JSON object a test sets for name, or {}.
+def development_json(name):
+	text = development(name, "")
+	if not text:
+		return {}
+	value = json.decode(text, None)
+	return value if type(value) == "dict" else {}
+
+# change_time() -> the time the owner stamps a move or an update with: its
+# clock's. Development values "clock/fixed" (a time it stands at) and
+# "clock/ahead" (seconds it runs ahead) set the clock of a flow's owner.
+def change_time():
+	fixed = development("clock/fixed", 0)
+	if fixed > 0:
+		return fixed
+	return mochi.time.now() + development("clock/ahead", 0)
+
+# reparent_hold(): fault point "hold/reparent", the seconds a move or an
+# update that puts an object under a parent waits before it takes its lock, so
+# a flow changes the object between the action's read of it and the lock.
+def reparent_hold():
+	development_hold("hold/reparent")
 # The lists of what a replica holds that a complete pull may prune
 # (schema_holdings), each keyed as schema_named keys what a pull named.
-SCHEMA_HELD = ["objects", "comments", "values", "attachments", "links", "classes", "fields", "options", "hierarchy", "views", "view_fields", "view_classes"]
+SCHEMA_HELD = ["objects", "comments", "values", "attachments", "links", "classes", "fields", "options", "hierarchy", "views", "view_fields", "view_classes", "members"]
 # How many times in a row a continuation whose part went unanswered is tried
 # again before the pull waits for the next resync.
 SCHEMA_RETRIES = 3
@@ -6199,16 +6812,18 @@ SCHEMA_RETRIES = 3
 # costs in bytes beyond a fixed allowance.
 SCHEMA_SPECS = {
 	"classes": {"columns": "id, name, rank, title", "source": "classes where crm=?", "scope": 1, "keys": ["id"], "size": "length(cast(name as blob)) + length(cast(title as blob))"},
-	"fields": {"columns": "class, id, name, fieldtype, flags, multi, rank, card, position, rows, min, max, pattern, minlength, maxlength", "source": "fields where crm=?", "scope": 1, "keys": ["class", "id"], "size": "length(cast(name as blob)) + length(cast(flags as blob)) + length(cast(position as blob)) + length(cast(min as blob)) + length(cast(max as blob)) + length(cast(pattern as blob))"},
+	"fields": {"columns": ", ".join(FIELD_COLUMNS), "source": "fields where crm=?", "scope": 1, "keys": ["class", "id"], "size": "length(cast(name as blob)) + length(cast(flags as blob)) + length(cast(position as blob)) + length(cast(min as blob)) + length(cast(max as blob)) + length(cast(pattern as blob)) + length(cast(prefix as blob)) + length(cast(suffix as blob)) + length(cast(format as blob))"},
 	"options": {"columns": "class, field, id, name, colour, icon, rank", "source": "options where crm=?", "scope": 1, "keys": ["class", "field", "id"], "size": "length(cast(name as blob)) + length(cast(icon as blob))"},
 	"hierarchy": {"columns": "class, parent", "source": "hierarchy where crm=?", "scope": 1, "keys": ["class", "parent"], "size": "0"},
-	"views": {"columns": "id, name, viewtype, filter, columns, rows, sort, direction, rank, border", "source": "views where crm=?", "scope": 1, "keys": ["id"], "size": "length(cast(name as blob)) + length(cast(filter as blob)) + length(cast(columns as blob)) + length(cast(rows as blob)) + length(cast(sort as blob))"},
-	"objects": {"columns": "id, class, parent, rank, created, updated", "source": "objects where crm=?", "scope": 1, "keys": ["id"], "size": "0"},
-	"values": {"columns": "v.object as object, v.field as field, v.value as value", "source": "\"values\" v join objects o on o.id=v.object where o.crm=?", "scope": 1, "keys": ["v.object", "v.field"], "size": "length(cast(v.value as blob))"},
+	"views": {"columns": "id, name, viewtype, filter, columns, rows, sort, direction, rank, border, show", "source": "views where crm=?", "scope": 1, "keys": ["id"], "size": "length(cast(name as blob)) + length(cast(filter as blob)) + length(cast(columns as blob)) + length(cast(rows as blob)) + length(cast(sort as blob))"},
+	"objects": {"columns": "id, class, parent, rank, created, updated, version", "source": "objects where crm=?", "scope": 1, "keys": ["id"], "size": "0"},
+	"values": {"columns": "v.object as object, v.field as field, v.value as value, o.version as version", "source": "\"values\" v join objects o on o.id=v.object where o.crm=?", "scope": 1, "keys": ["v.object", "v.field"], "size": "length(cast(v.value as blob))"},
 	"comments": {"columns": "c.object as object, c.id as id, c.parent as parent, c.author as author, c.name as name, c.content as content, c.created as created, c.edited as edited", "source": "comments c join objects o on o.id=c.object where o.crm=?", "scope": 1, "keys": ["c.id"], "size": "length(cast(c.content as blob)) + length(cast(c.name as blob))"},
 	"activity": {"columns": "a.object as object, a.id as id, a.user as user, a.action as action, a.field as field, a.oldvalue as oldvalue, a.newvalue as newvalue, a.created as created", "source": "activity a join objects o on o.id=a.object where o.crm=?", "scope": 1, "keys": ["a.id"], "size": "length(cast(a.oldvalue as blob)) + length(cast(a.newvalue as blob))"},
 	"attachments": {"columns": "*", "source": "attachments where ((kind='object' and object in (select id from objects where crm=?)) or (kind='comment' and object in (select c.id from comments c join objects o on o.id=c.object where o.crm=?)))", "scope": 2, "keys": ["id"], "size": "960"},
 	"links": {"columns": "l.source as source, l.target as target, l.linktype as linktype", "source": "links l join objects o on o.id=l.source where o.crm=?", "scope": 1, "keys": ["l.source", "l.target", "l.linktype"], "size": "0"},
+	# The roster (roster); each part's crm block names which member owns the CRM.
+	"members": {"columns": "id, name", "source": "subscribers where crm=?", "scope": 1, "keys": ["id"], "size": "length(cast(name as blob))"},
 }
 
 # schema_cursor(value) -> bool: whether value is a part cursor: the list the
@@ -6269,8 +6884,20 @@ def schema_window(sizes, budget):
 def schema_list(crm_id, name, after, budget):
 	if budget["rows"] <= 0:
 		return [], list(after)
-	spec = SCHEMA_SPECS[name]
+	spec = dict(SCHEMA_SPECS[name])
 	scope = [crm_id] * spec["scope"]
+	# Fault point "fail/part" (schema_altered): with "omit" ({list: {column:
+	# value}}), the list leaves out the rows holding that value, as one read
+	# before they were made, or while they were removed, would; with "short"
+	# (a list), each part of it sends one row fewer than it sized.
+	altered = schema_altered()
+	omitted = altered.get("omit", {}).get(name) if type(altered.get("omit")) == "dict" else None
+	if type(omitted) == "dict":
+		for column, value in omitted.items():
+			if schema_column(column):
+				spec["source"] += " and " + column + "!=?"
+				scope.append(value)
+	short = altered.get("short") == name
 	names = [k.split(".")[-1] for k in spec["keys"]]
 	beyond, beyond_args = ("1=1", []) if not after else schema_compare(spec["keys"], after)
 	fits = " and ".join(["length(cast(" + k + " as blob))<=?" for k in spec["keys"]])
@@ -6282,7 +6909,7 @@ def schema_list(crm_id, name, after, budget):
 	rows = []
 	if count:
 		upto, upto_args = schema_compare(spec["keys"], [sizes[count - 1][n] for n in names], True)
-		rows = list(mochi.db.rows("select " + spec["columns"] + " from " + spec["source"] + " and " + beyond + " and " + upto + " and " + fits + " order by " + order + " limit ?", *(scope + beyond_args + upto_args + fits_args + [count])) or [])
+		rows = list(mochi.db.rows("select " + spec["columns"] + " from " + spec["source"] + " and " + beyond + " and " + upto + " and " + fits + " order by " + order + " limit ?", *(scope + beyond_args + upto_args + fits_args + [count - 1 if short and count > 1 else count])) or [])
 	if count >= len(sizes) and len(rows) >= count:
 		last = None
 	elif rows:
@@ -6292,6 +6919,22 @@ def schema_list(crm_id, name, after, budget):
 	else:
 		last = list(after)
 	return schema_shape(crm_id, name, rows), last
+
+# schema_altered() -> how a test has the owner's parts differ from its true ones
+# (the fault point "fail/part", a JSON object read where each key is used:
+# "refuse", "add", "omit" and "short"), or {}.
+def schema_altered():
+	return development_json("fail/part")
+
+# schema_column(name) -> whether name may stand as a column in a statement: a
+# word, or a table's alias and a word.
+def schema_column(name):
+	if type(name) != "string" or not name or len(name) > 64:
+		return False
+	for character in name.elems():
+		if not (character.isalnum() or character in "_."):
+			return False
+	return True
 
 # schema_shape(crm_id, name, rows) -> rows in the shape design_merge and
 # schema_merge read: hierarchy as {class, parents}, views with their field and
@@ -6321,7 +6964,7 @@ def schema_shape(crm_id, name, rows):
 # schema from cursor on, and the cursor of the part after it, or None after the
 # last.
 def schema_part(crm_id, cursor):
-	budget = {"rows": SCHEMA_ROWS, "bytes": SCHEMA_BYTES, "taken": 0}
+	budget = {"rows": development("schema/rows", SCHEMA_ROWS), "bytes": SCHEMA_BYTES, "taken": 0}
 	lists = {}
 	for name in SCHEMA_LISTS:
 		lists[name] = []
@@ -6336,6 +6979,13 @@ def schema_part(crm_id, cursor):
 
 def event_schema(e):
 	crm_id = e.header("to")
+	# Development value "hold/part": the seconds the owner takes over a part.
+	development_hold("hold/part")
+	# A change's events go out before its transaction commits (events_commit),
+	# so a pull one of them set going can arrive while it is still open. Taking
+	# the write lock, which it holds until then, waits for it, so what is read
+	# below holds the change.
+	mochi.db.transaction().commit()
 	# Include the crm row's own metadata (name/description) so the
 	# subscriber's resync reconciles renames - the directory rename via
 	# mochi.entity.update doesn't fire crm/update, so without this dump
@@ -6353,9 +7003,12 @@ def event_schema(e):
 	# CRM row first so subscribers can reconcile metadata (name /
 	# description) on resync without waiting for a crm/update broadcast that
 	# might never come.
+	# owner names which member of the roster owns the CRM, so a copy names
+	# the right person as its owner (member_owner).
 	metadata = {
 		"name": crm.get("name", ""),
 		"description": crm.get("description", ""),
+		"owner": get_owner_identity(crm_id),
 	}
 
 	# One part of the schema. The gate above runs for every part, so a peer
@@ -6366,9 +7019,21 @@ def event_schema(e):
 		if not schema_cursor(part):
 			e.stream.write({"error": "errors.invalid_data"})
 			return
+		# Fault point "fail/part" (schema_altered): with "refuse", every part
+		# after the first is refused, as an owner that turns the requester
+		# away part way does; with "add", the first part carries those rows
+		# too, as a hostile or broken owner's may.
+		altered = schema_altered()
+		first = part["list"] == SCHEMA_START["list"] and not part["after"]
+		if altered.get("refuse") and not first:
+			e.stream.write({"error": "errors.access_denied"})
+			return
 		lists, next = schema_part(crm_id, part)
 		reply = {"crm": metadata, "part": part}
 		reply.update(lists)
+		if first and type(altered.get("add")) == "dict":
+			for name, rows in altered["add"].items():
+				reply[name] = list(reply.get(name) or []) + list(sequence(rows))
 		if next:
 			reply["next"] = next
 		e.stream.write(reply)
@@ -6384,13 +7049,21 @@ def event_schema(e):
 		"views": dump["views"],
 		"objects": dump["objects"],
 		"links": dump["links"],
+		"members": roster(crm_id),
 	})
 
 # schema_fetch(crm_id, peer, part) -> one part of the owner's schema, or None.
 # An owner that predates parts ignores `part` and answers the whole schema,
 # which carries no `next` and so is complete on its own.
+#
+# Fault point "fail/fetch": the request is lost, and gets nothing. Development
+# value "schema/whole": it asks without a part, as a subscriber from before
+# parts did.
 def schema_fetch(crm_id, peer, part):
-	return remote_dict(mochi.remote.request(crm_id, "crm", "schema", {"part": part}, peer))
+	if development("fail/fetch", False):
+		return None
+	asked = {} if development("schema/whole", False) else {"part": part}
+	return remote_dict(mochi.remote.request(crm_id, "crm", "schema", asked, peer))
 
 # A part (a reply echoing its cursor) is held to the rows a part may carry,
 # across all its lists. A whole schema from an owner that predates parts is not.
@@ -6403,7 +7076,7 @@ def schema_bounded(schema):
 		if value != None and type(value) not in ["list", "tuple"]:
 			return False
 		rows += len(value or [])
-	return rows <= SCHEMA_ROWS
+	return rows <= development("schema/rows", SCHEMA_ROWS)
 
 # Apply a schema from the owner: schema is a part already received, or a whole
 # schema, and the parts after it are pulled and applied in turn until budget
@@ -6425,14 +7098,17 @@ def schema_bounded(schema):
 # which its continuations carry. A pull that is no longer the replica's own
 # (schema_current) - the replica was dropped, or a newer pull replaced it -
 # stops where it finds that out, and applies no part after.
-def insert_schema(crm_id, schema, peer="", started=None, held=None, parts=0, budget=SCHEMA_TIME, pull=None):
+def insert_schema(crm_id, schema, peer="", started=None, held=None, parts=0, budget=None, pull=None):
 	if started == None:
 		started = mochi.time.now()
+	if budget == None:
+		budget = development("schema/time", SCHEMA_TIME)
 	pull = schema_pull(pull)
 	survivors = {"design": {"classes": [], "fields": [], "options": [], "hierarchy": [], "views": []},
-		"objects": {}, "comments": {}, "values": {}, "attachments": {}, "links": {}}
-	for _ in range(SCHEMA_PARTS):
-		if parts >= SCHEMA_PARTS:
+		"objects": {}, "comments": {}, "values": {}, "attachments": {}, "links": {}, "members": {}}
+	most = development("schema/parts", SCHEMA_PARTS)
+	for _ in range(most):
+		if parts >= most:
 			break
 		parts += 1
 		if not schema_bounded(schema):
@@ -6452,7 +7128,14 @@ def insert_schema(crm_id, schema, peer="", started=None, held=None, parts=0, bud
 			return schema_finish(crm_id, survivors, held, pull)
 		if not schema_cursor(next):
 			break
+		# Fault point "fail/pull": the pull ends here with an error, as the
+		# time limit of the action or event it runs in would end it.
+		if development("fail/pull", False):
+			fail("the pull is stopped by the fault point fail/pull")
 		if mochi.time.now() - started >= budget:
+			# Fault point "hold/keep": the seconds the pull waits before it
+			# keeps what it may still prune, so a flow drops the CRM there.
+			development_hold("hold/keep")
 			schema_keep(crm_id, survivors, held, pull)
 			schema_resume(crm_id, "stopped", next, parts, 0, pull)
 			return False
@@ -6549,7 +7232,7 @@ def schema_finish(crm_id, survivors, held, pull):
 	current = mochi.db.execute("update crms set populated=1 where id=? and owner=0 and exists (select 1 from holdings where crm=? and pull=? and list='' and key='')", crm_id, crm_id, pull["id"]) > 0
 	schema_end(crm_id, pull)
 	if current and pull["late"] and not pull["repeat"]:
-		mochi.schedule.after("schedule_resync", {"crm": crm_id}, SCHEMA_LATE)
+		mochi.schedule.after("schedule_resync", {"crm": crm_id}, development("schema/late", SCHEMA_LATE))
 	return current
 
 # schema_keep(crm_id, survivors, held, pull) records, as a pull that prunes
@@ -6618,7 +7301,7 @@ def schema_resume(crm_id, outcome, cursor, parts, attempt=0, pull=None):
 	data = {"crm": crm_id, "cursor": cursor, "parts": parts, "pull": pull}
 	if outcome == "stopped":
 		data["attempt"] = 0
-		mochi.schedule.after("schedule_schema", data, 0)
+		mochi.schedule.after("schedule_schema", data, development("schema/wait", SCHEMA_WAIT))
 	elif outcome == "unanswered" and attempt < SCHEMA_RETRIES:
 		data["attempt"] = attempt + 1
 		mochi.schedule.after("schedule_schema", data, 60 * (attempt + 1) * (attempt + 1))
@@ -6662,7 +7345,7 @@ def schedule_schema(e):
 	if not schema or schema.get("error"):
 		schema_resume(crm_id, schema_outcome(schema), cursor, parts, attempt, pull)
 		return
-	if insert_schema(crm_id, schema, peer, started, None, parts, SCHEMA_TIME, pull):
+	if insert_schema(crm_id, schema, peer, started, None, parts, None, pull):
 		schema_completed(crm_id)
 
 # schema_count(value) -> a count carried in a schedule's data, or 0.
@@ -6701,25 +7384,135 @@ def schema_holdings(crm_id):
 		held["view_fields"][(row["view"], row["field"])] = True
 	for row in mochi.db.rows("select view, class from view_classes where crm=?", crm_id) or []:
 		held["view_classes"][(row["view"], row["class"])] = True
+	for row in mochi.db.rows("select id from subscribers where crm=?", crm_id) or []:
+		held["members"][row["id"]] = True
 	return held
 
-# field_limits(field) -> dict: the validation limits a field row from the owner
-# carries - min, max and pattern as text, minlength and maxlength as whole
-# numbers - each only when present and of its type, so a row without them
-# leaves the replica's own.
+# field_limits(field) -> dict: the validation limits and display affixes a field
+# row from the owner carries - min, max, pattern, prefix, suffix and format as
+# text, minlength and maxlength as whole numbers - each only when present and of
+# its type, so a row without them leaves the replica's own.
 def field_limits(field):
 	limits = {}
-	for name in ("min", "max", "pattern"):
+	for name in FIELD_LIMITS:
+		if name in FIELD_NUMBERS:
+			continue
 		value = field.get(name)
 		if type(value) == "string" and len(value) <= 1000:
 			limits[name] = value
-	for name in ("minlength", "maxlength"):
+	for name in FIELD_LIMITS:
+		if name not in FIELD_NUMBERS:
+			continue
 		value = field.get(name)
 		if type(value) == "float" and value >= 0 and value < 1000000000 and value == int(value):
 			value = int(value)
 		if type(value) == "int" and value >= 0 and value < 1000000000:
 			limits[name] = value
 	return limits
+
+# The rows a replica writes from what its owner sends, each column reduced to
+# the type it holds (text, number), or None for one that names no row. Every
+# path a copy learns its design by - a schema part, the sync batch, the live
+# events - writes through these, so they cannot differ in what they accept.
+
+# class_row(crm_id, c) -> a classes row.
+def class_row(crm_id, c):
+	c = record(c)
+	id = text(c.get("id"))
+	if not id:
+		return None
+	return {"crm": crm_id, "id": id, "name": text(c.get("name")), "rank": number(c.get("rank")), "title": text(c.get("title"))}
+
+# field_row(crm_id, class_id, f) -> a fields row, every column of FIELD_COLUMNS
+# but the constraints and affixes the owner left out (field_limits), each
+# reduced to the type it holds: FIELD_NUMBERS whole numbers, the rest text.
+def field_row(crm_id, class_id, f):
+	f = record(f)
+	id = text(f.get("id"))
+	if not text(class_id) or not id:
+		return None
+	row = {"crm": crm_id, "class": class_id, "id": id}
+	for column in FIELD_COLUMNS:
+		if column in row or column in FIELD_LIMITS:
+			continue
+		if column in FIELD_NUMBERS:
+			row[column] = number(f.get(column), 1 if column in ["card", "rows"] else 0)
+		else:
+			row[column] = text(f.get(column))
+	row["fieldtype"] = row["fieldtype"] or "text"
+	row.update(field_limits(f))
+	return row
+
+# option_row(crm_id, class_id, field_id, o) -> an options row.
+def option_row(crm_id, class_id, field_id, o):
+	o = record(o)
+	id = text(o.get("id"))
+	if not text(class_id) or not text(field_id) or not id:
+		return None
+	return {"crm": crm_id, "class": class_id, "field": field_id, "id": id, "name": text(o.get("name")), "colour": text(o.get("colour")) or "#94a3b8", "icon": text(o.get("icon")), "rank": number(o.get("rank"))}
+
+# view_row(crm_id, v) -> a views row.
+def view_row(crm_id, v):
+	v = record(v)
+	id = text(v.get("id"))
+	if not id:
+		return None
+	return {"crm": crm_id, "id": id, "name": text(v.get("name")), "viewtype": text(v.get("viewtype")) or "board",
+		"filter": text(v.get("filter")), "columns": text(v.get("columns")), "rows": text(v.get("rows")),
+		"sort": text(v.get("sort")), "direction": text(v.get("direction")) or "asc", "rank": number(v.get("rank")),
+		"border": text(v.get("border")), "show": view_show(v.get("show")) or ""}
+
+# field_merge(row, guard=None) writes a field row a replica's owner sent,
+# under guard when given (row_merge). A field that becomes a user field here
+# keeps only the values that are entity ids: a value is checked against its
+# field's type as it lands (value_refused), and a value that landed while the
+# owner had the field as text would otherwise be rendered as a person.
+def field_merge(row, guard=None):
+	if not row:
+		return
+	before = mochi.db.row("select fieldtype from fields where crm=? and class=? and id=?", row["crm"], row["class"], row["id"])
+	row_merge("fields", ["crm", "class", "id"], row, None, guard)
+	if row["fieldtype"] == "user" and (not before or before["fieldtype"] != "user"):
+		user_field_blank(row["crm"], row["class"], row["id"])
+
+# user_field_blank(crm_id, class_id, field_id) removes every value of a user
+# field that is not an entity id.
+def user_field_blank(crm_id, class_id, field_id):
+	for v in mochi.db.rows("select v.object as object, v.value as value from \"values\" v join objects o on o.id=v.object where o.crm=? and o.class=? and v.field=? and v.value!=''", crm_id, class_id, field_id) or []:
+		if not mochi.text.valid(v["value"], "entity"):
+			row_remove("values", "object=? and field=?", [v["object"], field_id])
+
+# value_write(crm_id, object_id, field, value, handle=None, guard=None) ->
+# whether it wrote a value the owner sent onto an object of a replica: the one
+# writer every subscriber path uses, a schema part's, the sync batch's,
+# object/create's and values/update's. A value is a string, and a user field's
+# an entity id or nothing (value_refused); anything else is skipped.
+def value_write(crm_id, object_id, field, value, handle=None, guard=None):
+	if type(field) != "string" or not field or type(value) != "string":
+		return False
+	if value_refused(crm_id, object_id, field, value, handle):
+		return False
+	return row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle, guard)
+
+# member_store(crm_id, id, name) records a member of the owner's roster on a
+# replica, keeping the place it already has. member_owner(crm_id, id) marks
+# which member owns the CRM: its row sorts first (subscribed 0), which is the
+# row get_owner_identity, crm_owner_name and the CRM list read. Written only
+# while the replica is held, as the schema's rows are.
+def member_store(crm_id, id, name):
+	if not mochi.text.valid(text(id), "entity"):
+		return False
+	name = text(name)
+	if name and not mochi.text.valid(name, "display"):
+		name = ""
+	mochi.db.execute("insert into subscribers (crm, id, name, subscribed) select ?, ?, ?, ? where exists (select 1 from crms where id=? and owner=0) on conflict (crm, id) do update set name=excluded.name", crm_id, id, name, mochi.time.now() or 1, crm_id)
+	return True
+
+def member_owner(crm_id, id):
+	if not mochi.text.valid(text(id), "entity"):
+		return
+	mochi.db.execute("update subscribers set subscribed=? where crm=? and subscribed=0 and id!=?", mochi.time.now() or 1, crm_id, id)
+	mochi.db.execute("insert into subscribers (crm, id, name, subscribed) select ?, ?, '', 0 where exists (select 1 from crms where id=? and owner=0) on conflict (crm, id) do update set subscribed=0", crm_id, id, crm_id)
 
 # schema_merge(crm_id, schema, survivors) -> whether it skipped a late row:
 # applies one part, or a whole schema, recording every row it names in
@@ -6740,32 +7533,52 @@ def schema_merge(crm_id, schema, survivors):
 	# subscriber's row already matches.
 	crm_data = schema.get("crm")
 	if type(crm_data) == "dict":
-		row_set("crms", "id=? and owner=0", [crm_id], {"name": crm_data.get("name", ""), "description": crm_data.get("description", "")})
+		# Each as the owner may set it (crm_metadata), else left as stored.
+		updates = {}
+		if crm_data.get("name") != None and crm_metadata(crm_data["name"], ""):
+			updates["name"] = crm_data["name"]
+		if crm_data.get("description") != None and crm_metadata("-", crm_data["description"]):
+			updates["description"] = crm_data["description"]
+		if updates:
+			row_set("crms", "id=? and owner=0", [crm_id], updates)
+		# Which member owns the CRM, so the copy names the right person.
+		if crm_data.get("owner"):
+			member_owner(crm_id, crm_data["owner"])
 	for c in sequence(schema.get("classes")):
-		row_merge("classes", ["crm", "id"], {"id": c.get("id", ""), "crm": crm_id, "name": c.get("name", ""), "rank": c.get("rank", 0), "title": c.get("title", "")}, None, schema_guard("crms", "id=? and owner=0", crm_id))
+		row = class_row(crm_id, c)
+		if row:
+			row_merge("classes", ["crm", "id"], row, None, schema_guard("crms", "id=? and owner=0", crm_id))
 	for f in sequence(schema.get("fields")):
+		f = record(f)
 		if not schema_class(crm_id, f.get("class", "")):
 			late = True
 			continue
-		field = {"crm": crm_id, "class": f.get("class", ""), "id": f.get("id", ""), "name": f.get("name", ""), "fieldtype": f.get("fieldtype", "text"), "flags": f.get("flags", ""), "multi": f.get("multi", 0), "rank": f.get("rank", 0), "card": f.get("card", 1), "position": f.get("position", ""), "rows": f.get("rows", 1)}
-		field.update(field_limits(f))
-		row_merge("fields", ["crm", "class", "id"], field, None, schema_guard("classes", "crm=? and id=?", crm_id, f.get("class", "")))
+		field_merge(field_row(crm_id, f["class"], f), schema_guard("classes", "crm=? and id=?", crm_id, f["class"]))
 	for o in sequence(schema.get("options")):
-		if not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, o.get("class", ""), o.get("field", "")):
+		row = option_row(crm_id, record(o).get("class"), record(o).get("field"), o)
+		if not row:
+			continue
+		if not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, row["class"], row["field"]):
 			late = True
 			continue
-		row_merge("options", ["crm", "class", "field", "id"], {"crm": crm_id, "class": o.get("class", ""), "field": o.get("field", ""), "id": o.get("id", ""), "name": o.get("name", ""), "colour": o.get("colour", "#94a3b8"), "icon": o.get("icon", ""), "rank": o.get("rank", 0)}, None, schema_guard("fields", "crm=? and class=? and id=?", crm_id, o.get("class", ""), o.get("field", "")))
+		row_merge("options", ["crm", "class", "field", "id"], row, None, schema_guard("fields", "crm=? and class=? and id=?", crm_id, row["class"], row["field"]))
 	for h in sequence(schema.get("hierarchy")):
+		h = record(h)
 		if not schema_class(crm_id, h.get("class", "")):
 			late = True
 			continue
 		for parent in sequence(h.get("parents")):
+			if type(parent) != "string":
+				continue
 			# (crm, class, parent) is the full primary key; there is
 			# no editable payload to reconcile, so ignore is right.
-			row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": h.get("class", ""), "parent": parent}, None, schema_guard("classes", "crm=? and id=?", crm_id, h.get("class", "")))
+			row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": h["class"], "parent": parent}, None, schema_guard("classes", "crm=? and id=?", crm_id, h["class"]))
 	for v in sequence(schema.get("views")):
-		view_id = v.get("id", "")
-		row_merge("views", ["crm", "id"], {"id": view_id, "crm": crm_id, "name": v.get("name", ""), "viewtype": v.get("viewtype", "board"), "filter": v.get("filter", ""), "columns": v.get("columns", ""), "rows": v.get("rows", ""), "sort": v.get("sort", ""), "direction": v.get("direction", "asc"), "rank": v.get("rank", 0), "border": v.get("border", "")}, None, schema_guard("crms", "id=? and owner=0", crm_id))
+		row = view_row(crm_id, v)
+		if not row:
+			continue
+		view_id = row["id"]
+		row_merge("views", ["crm", "id"], row, None, schema_guard("crms", "id=? and owner=0", crm_id))
 		fields_csv = v.get("fields", "")
 		if type(fields_csv) == "string" and fields_csv:
 			rank = 0
@@ -6799,28 +7612,35 @@ def schema_merge(crm_id, schema, survivors):
 		if foreign_object(object_id, crm_id):
 			continue
 		# A late object is skipped; the rows nested in it below are still
-		# named, and land only on an object the replica holds.
+		# named, and land only on an object the replica holds. One the replica
+		# holds at a later version than the part's, which a change broadcast
+		# since the owner read the part has reached, keeps its row
+		# (version_take), checked in the same statement as the write.
+		version = owner_version(obj.get("version"))
 		if schema_class(crm_id, obj.get("class", "")):
-			object_merge({"id": object_id, "crm": crm_id, "class": obj.get("class", ""), "parent": obj.get("parent", ""), "rank": obj.get("rank", 0), "created": obj.get("created", 0), "updated": obj.get("updated", 0)}, schema_guard("classes", "crm=? and id=?", crm_id, obj.get("class", "")))
+			row = {"id": object_id, "crm": crm_id, "class": obj["class"], "parent": text(obj.get("parent")), "rank": rank_copy(obj.get("rank")), "created": number(obj.get("created")), "updated": number(obj.get("updated"))}
+			guard = schema_guard("classes", "crm=? and id=?", crm_id, obj["class"])
+			if version != None:
+				row["version"] = version
+				guard = (guard[0] + " and not exists (select 1 from objects where id=? and version>?)", guard[1] + [object_id, version])
+			object_merge(row, guard)
 		else:
 			late = True
 		schema_attachments(crm_id, survivors, object_id, obj.get("attachments"), "object")
 		values = obj.get("values")
 		if type(values) == "dict":
 			for field in values:
-				schema_value(crm_id, survivors, {"object": object_id, "field": field, "value": values[field]})
-		for c in sequence(obj.get("comments")):
-			if type(c) == "dict":
-				schema_comment(crm_id, survivors, dict(c, object=object_id))
+				schema_value(crm_id, survivors, {"object": object_id, "field": field, "value": values[field], "version": version})
+		if schema_comments(crm_id, survivors, [dict(c, object=object_id) for c in sequence(obj.get("comments")) if type(c) == "dict"]):
+			late = True
 		for act in sequence(obj.get("activity")):
 			if type(act) == "dict":
 				schema_activity(crm_id, dict(act, object=object_id))
 	for v in sequence(schema.get("values")):
 		if type(v) == "dict":
 			schema_value(crm_id, survivors, v)
-	for c in sequence(schema.get("comments")):
-		if type(c) == "dict":
-			schema_comment(crm_id, survivors, c)
+	if schema_comments(crm_id, survivors, [c for c in sequence(schema.get("comments")) if type(c) == "dict"]):
+		late = True
 	for act in sequence(schema.get("activity")):
 		if type(act) == "dict":
 			schema_activity(crm_id, act)
@@ -6836,13 +7656,39 @@ def schema_merge(crm_id, schema, survivors):
 	for l in sequence(schema.get("links")):
 		if type(l) != "dict":
 			continue
-		survivors["links"][(l.get("source", ""), l.get("target", ""), l.get("linktype", ""))] = True
+		source = text(l.get("source"))
+		target = text(l.get("target"))
+		# A type the link handlers do not know is read as they read it: a link
+		# stored under it could not be matched by a delete.
+		linktype = link_type(l.get("linktype"))
+		survivors["links"][(source, target, linktype)] = True
 		# (crm, source, target, linktype) is the full key; links are
 		# created/deleted, never edited in place.
-		if not link_endpoints_bound(crm_id, l.get("source", ""), l.get("target", "")):
+		if not link_endpoints_bound(crm_id, source, target):
 			continue
-		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": l.get("source", ""), "target": l.get("target", ""), "linktype": l.get("linktype", ""), "created": 0}, None, schema_guard("objects s join objects t on t.crm=s.crm", "s.crm=? and s.id=? and t.id=?", crm_id, l.get("source", ""), l.get("target", "")))
+		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": source, "target": target, "linktype": linktype, "created": 0}, None, schema_guard("objects s join objects t on t.crm=s.crm", "s.crm=? and s.id=? and t.id=?", crm_id, source, target))
+	# The roster, each member as the owner names them.
+	for m in sequence(schema.get("members")):
+		m = record(m)
+		if member_store(crm_id, m.get("id"), m.get("name")):
+			survivors["members"][m["id"]] = True
 	return late
+
+# schema_comments(crm_id, survivors, comments) -> whether any comment was late:
+# applies a part's comments, a reply only once the comment it answers is held.
+# Within the part a reply can come before what it answers, so each pass applies
+# what it can until a pass applies nothing; what is left answers a comment not
+# held yet, which a later part or the fresh pull a late pull asks for brings.
+def schema_comments(crm_id, survivors, comments):
+	pending = comments
+	for _ in range(len(comments)):
+		if not pending:
+			break
+		waiting = [c for c in pending if schema_comment(crm_id, survivors, c)]
+		if len(waiting) == len(pending):
+			break
+		pending = waiting
+	return len(pending) > 0
 
 # schema_guard(source, where, arguments...) -> the condition, and its
 # arguments, a part's row is written under (row_merge): the parent its foreign
@@ -6866,26 +7712,41 @@ def schema_value(crm_id, survivors, v):
 	field = v.get("field")
 	if type(field) != "string" or not field:
 		return
-	survivors["values"][(v.get("object", ""), field)] = True
+	survivors["values"][(text(v.get("object")), field)] = True
 	if not schema_object(crm_id, v.get("object", "")):
 		return
-	if value_refused(crm_id, v["object"], field, v.get("value", "")):
-		return
-	row_merge("values", ["object", "field"], {"object": v["object"], "field": field, "value": v.get("value", "")}, None, schema_guard("objects", "id=?", v["object"]))
+	# A value read at the object's version lands only on a copy not past it, in
+	# the same statement: a change broadcast since the owner read the part
+	# stands (version_take). From an owner that predates versions, every value
+	# lands.
+	version = owner_version(v.get("version"))
+	guard = schema_guard("objects", "id=?", v["object"]) if version == None else schema_guard("objects", "id=? and version<=?", v["object"], version)
+	value_write(crm_id, v["object"], field, v.get("value"), None, guard)
 
+# schema_comment(crm_id, survivors, c) -> whether the comment is late: it
+# answers a comment the replica does not hold yet (comment_parent_check), and is
+# left for a pass or a pull that has it. One that answers itself, another
+# object's comment, or closes a loop of replies is refused.
 def schema_comment(crm_id, survivors, c):
 	comment_id = c.get("id", "")
 	if not identifier(comment_id):
-		return
+		return False
 	survivors["comments"][comment_id] = True
 	# Skip a comment id that already belongs to another crm's object, or that
 	# an object holds.
 	if foreign_comment(comment_id, crm_id):
-		return
+		return False
 	if not schema_object(crm_id, c.get("object", "")):
-		return
-	comment_merge({"id": comment_id, "object": c["object"], "parent": c.get("parent", ""), "author": c.get("author", ""), "name": c.get("name", ""), "content": c.get("content", ""), "created": c.get("created", ""), "edited": c.get("edited", 0)}, schema_guard("objects", "id=?", c["object"]))
+		return False
+	parent = text(c.get("parent"))
+	place = comment_parent_check(comment_id, c["object"], parent)
+	if place == "late":
+		return True
+	if place != "ok":
+		return False
+	comment_merge({"id": comment_id, "object": c["object"], "parent": parent, "author": text(c.get("author")), "name": text(c.get("name")), "content": text(c.get("content")), "created": number(c.get("created")), "edited": number(c.get("edited"))}, schema_guard("objects", "id=?", c["object"]))
 	schema_attachments(crm_id, survivors, comment_id, c.get("attachments"), "comment")
+	return False
 
 def schema_activity(crm_id, act):
 	if not identifier(act.get("id")):
@@ -6896,10 +7757,10 @@ def schema_activity(crm_id, act):
 	# held, as schema_guard writes the other rows.
 	mochi.db.execute(
 		"insert or ignore into activity (id, object, user, action, field, oldvalue, newvalue, created) select ?, ?, ?, ?, ?, ?, ?, ? where exists (select 1 from objects where id=?)",
-		act.get("id", ""), act["object"], act.get("user", ""),
-		act.get("action", ""), act.get("field", ""),
-		act.get("oldvalue", ""), act.get("newvalue", ""),
-		act.get("created", 0), act["object"]
+		act["id"], act["object"], text(act.get("user")),
+		text(act.get("action")), text(act.get("field")),
+		text(act.get("oldvalue")), text(act.get("newvalue")),
+		number(act.get("created")), act["object"]
 	)
 
 # Attachments land only on an object or comment of this CRM, as the kind the
@@ -6910,33 +7771,40 @@ def schema_attachments(crm_id, survivors, container, rows, kind):
 		return
 	for att in rows:
 		if type(att) == "dict":
-			survivors["attachments"][att.get("id", "")] = True
+			survivors["attachments"][text(att.get("id"))] = True
 	if not kind or not container_in_crm(container, kind, crm_id):
 		return
-	attachment_store(rows, crm_id, container, kind)
+	# Fault point "hold/attachment": the seconds the part waits before it
+	# stores the attachments, so a flow drops the CRM beside it.
+	development_hold("hold/attachment")
+	attachment_store(rows, crm_id, container, kind)  # attachment-ok: the CRM's own dump, pulled from it; container_in_crm binds the container
 
 # schema_named(survivors) -> the key of every row a pull's parts named, list by
 # list (SCHEMA_HELD) as schema_holdings keys what the replica holds.
 def schema_named(survivors):
-	named = {"objects": survivors["objects"], "comments": survivors["comments"], "values": survivors["values"], "attachments": survivors["attachments"], "links": survivors["links"],
+	named = {"objects": survivors["objects"], "comments": survivors["comments"], "values": survivors["values"], "attachments": survivors["attachments"], "links": survivors["links"], "members": survivors["members"],
 		"classes": {}, "fields": {}, "options": {}, "hierarchy": {}, "views": {}, "view_fields": {}, "view_classes": {}}
 	design = survivors["design"]
 	for c in sequence(design.get("classes")):
-		named["classes"][c.get("id", "")] = True
+		named["classes"][text(record(c).get("id"))] = True
 	for f in sequence(design.get("fields")):
-		named["fields"][(f.get("class", ""), f.get("id", ""))] = True
+		f = record(f)
+		named["fields"][(text(f.get("class")), text(f.get("id")))] = True
 	for o in sequence(design.get("options")):
-		named["options"][(o.get("class", ""), o.get("field", ""), o.get("id", ""))] = True
+		o = record(o)
+		named["options"][(text(o.get("class")), text(o.get("field")), text(o.get("id")))] = True
 	for h in sequence(design.get("hierarchy")):
+		h = record(h)
 		for parent in sequence(h.get("parents")):
-			named["hierarchy"][(h.get("class", ""), parent)] = True
+			named["hierarchy"][(text(h.get("class")), text(parent))] = True
 	for v in sequence(design.get("views")):
-		view_id = v.get("id", "")
+		v = record(v)
+		view_id = text(v.get("id"))
 		named["views"][view_id] = True
-		for field_id in (v.get("fields", "") or "").split(","):
+		for field_id in text(v.get("fields")).split(","):
 			if field_id:
 				named["view_fields"][(view_id, field_id)] = True
-		for class_id in (v.get("classes", "") or "").split(","):
+		for class_id in text(v.get("classes")).split(","):
 			if class_id:
 				named["view_classes"][(view_id, class_id)] = True
 	return named
@@ -6984,7 +7852,7 @@ def schema_prune(crm_id, survivors, held, pull):
 			remove("values", "object=? and field=?", [row["object"], row["field"]])
 	for row in (mochi.db.rows("select id from attachments where entity!='' and ((kind='object' and object in (select id from objects where crm=?)) or (kind='comment' and object in (select c.id from comments c join objects o on o.id=c.object where o.crm=?)))", crm_id, crm_id) or []):
 		if stray("attachments", row["id"]) and permitted():
-			attachment_delete(row["id"])
+			attachment_delete(row["id"])  # attachment-ok: a remote row of this CRM the CRM's own dump no longer lists
 	for row in (mochi.db.rows("select view, field from view_fields where crm=?", crm_id) or []):
 		if stray("view_fields", (row["view"], row["field"])):
 			remove("view_fields", "crm=? and view=? and field=?", [crm_id, row["view"], row["field"]])
@@ -7009,10 +7877,16 @@ def schema_prune(crm_id, survivors, held, pull):
 	for row in (mochi.db.rows("select source, target, linktype from links where crm=?", crm_id) or []):
 		if stray("links", (row["source"], row["target"], row["linktype"])):
 			remove("links", "crm=? and source=? and target=? and linktype=?", [crm_id, row["source"], row["target"], row["linktype"]])
+	# Members who have left since the replica learned of them.
+	for row in (mochi.db.rows("select id from subscribers where crm=?", crm_id) or []):
+		if stray("members", row["id"]):
+			remove("subscribers", "crm=? and id=?", [crm_id, row["id"]])
 
-# Send all existing crm data to a new subscriber
-def send_crm_data(crm_id, subscriber_id):
-	h = p2p_headers(crm_id, subscriber_id, "sync/batch")
+# send_crm_data(crm_id, subscribers): send the whole CRM to each of subscribers
+# (identity ids), as one sync batch read and built once for them all.
+def send_crm_data(crm_id, subscribers):
+	if not subscribers:
+		return
 
 	# One batched read, reshaped: classes carry their fields (with options)
 	# and parents, so the subscriber can apply them top-down.
@@ -7025,7 +7899,7 @@ def send_crm_data(crm_id, subscriber_id):
 		options_map.setdefault((o["class"], o["field"]), []).append({"id": o["id"], "name": o["name"], "colour": o["colour"], "icon": o["icon"], "rank": o["rank"]})
 	fields_map = {}
 	for f in dump["fields"]:
-		field_data = {"id": f["id"], "name": f["name"], "fieldtype": f["fieldtype"], "flags": f["flags"], "multi": f["multi"], "rank": f["rank"], "card": f["card"], "position": f["position"], "rows": f["rows"], "min": f["min"], "max": f["max"], "pattern": f["pattern"], "minlength": f["minlength"], "maxlength": f["maxlength"]}
+		field_data = {column: f[column] for column in FIELD_COLUMNS if column != "class"}
 		if (f["class"], f["id"]) in options_map:
 			field_data["options"] = options_map[(f["class"], f["id"])]
 		fields_map.setdefault(f["class"], []).append(field_data)
@@ -7040,19 +7914,36 @@ def send_crm_data(crm_id, subscriber_id):
 	# exceeds that in one message: the objects go in chunks of at most
 	# SYNC_CHUNK objects and SCHEMA_ROWS rows, the links in chunks of their
 	# own. Messages may arrive in any order and an object lands only on a class
-	# the subscriber holds, so every chunk carries the design. event_sync_batch
-	# marks the replica populated once every chunk of the sync has landed.
+	# the subscriber holds, so every chunk carries the design, and the roster
+	# with the member who owns the CRM. event_sync_batch marks the replica
+	# populated once every chunk of the sync has landed.
+	# A roster longer than a part may carry is left to the subscriber's own
+	# pull, which pages it (SCHEMA_SPECS["members"]).
 	chunks = batch_chunks(dump["objects"], dump["links"])
+	members = roster(crm_id)
+	owner = get_owner_identity(crm_id)
 	sync = mochi.uid()
+	payloads = []
 	for index, chunk in enumerate(chunks):
-		mochi.message.send(h, {
+		payload = {
 			"crm": crm_id,
 			"classes": classes,
 			"views": dump["views"],
 			"objects": chunk["objects"],
 			"links": chunk["links"],
+			"owner": owner,
 			"chunk": batch_chunk(sync, index, len(chunks)),
-		})
+		}
+		if len(members) <= development("schema/rows", SCHEMA_ROWS):
+			payload["members"] = members
+		payloads.append(payload)
+	# Fault point "fail/chunks": how many of a batch's chunks, from the first,
+	# are lost on the way.
+	lost = max(development("fail/chunks", 0), 0)
+	for subscriber in subscribers:
+		h = p2p_headers(crm_id, subscriber, "sync/batch")
+		for payload in payloads[lost:]:
+			mochi.message.send(h, payload)
 
 # batch_fragments(obj) -> [(fragment, rows, bytes)]: an object of crm_dump cut
 # into pieces of at most SCHEMA_ROWS rows and about SCHEMA_BYTES bytes, each
@@ -7061,7 +7952,7 @@ def send_crm_data(crm_id, subscriber_id):
 # every piece onto the one object. Attachments stay behind: a batch never
 # applied them, and the schema carries them.
 def batch_fragments(obj):
-	base = {"id": obj["id"], "class": obj["class"], "parent": obj["parent"], "rank": obj["rank"], "created": obj["created"], "updated": obj["updated"]}
+	base = {"id": obj["id"], "class": obj["class"], "parent": obj["parent"], "rank": obj["rank"], "created": obj["created"], "updated": obj["updated"], "version": obj["version"]}
 	items = []
 	values = obj.get("values") or {}
 	for field in values:
@@ -7076,8 +7967,9 @@ def batch_fragments(obj):
 	current = dict(base)
 	rows = 1
 	size = 64
+	most = development("schema/rows", SCHEMA_ROWS)
 	for kind, item, cost in items:
-		if rows > 1 and (rows >= SCHEMA_ROWS or size + cost > SCHEMA_BYTES):
+		if rows > 1 and (rows >= most or size + cost > SCHEMA_BYTES):
 			fragments.append((current, rows, size))
 			current = dict(base)
 			rows = 1
@@ -7100,9 +7992,11 @@ def batch_chunks(objects, links):
 	current = []
 	rows = 0
 	size = 0
+	most = development("schema/rows", SCHEMA_ROWS)
+	quota = development("sync/chunk", SYNC_CHUNK)
 	for obj in objects:
 		for fragment, fragment_rows, fragment_size in batch_fragments(obj):
-			if current and (len(current) >= SYNC_CHUNK or rows + fragment_rows > SCHEMA_ROWS or size + fragment_size > SCHEMA_BYTES):
+			if current and (len(current) >= quota or rows + fragment_rows > most or size + fragment_size > SCHEMA_BYTES):
 				chunks.append({"objects": current, "links": []})
 				current = []
 				rows = 0
@@ -7118,7 +8012,7 @@ def batch_chunks(objects, links):
 	rows = {}
 	for obj in objects:
 		rows[obj["id"]] = batch_fragments({k: obj[k] for k in obj if k not in ["values", "comments", "activity", "attachments"]})[0][0]
-	step = SCHEMA_ROWS // 3 or 1
+	step = most // 3 or 1
 	for start in range(0, len(links), step):
 		chunk = links[start:start + step]
 		ends = {}
@@ -7169,6 +8063,12 @@ def batch_complete(key, chunk):
 	mochi.db.execute("delete from chunks where crm=? and sync=?", key, sync)
 	return True
 
+# snapshot_seconds: how long after the owner last sent a subscriber the whole CRM
+# a repeated subscribe is answered with nothing. Reading and queueing the whole
+# CRM costs the owner far more than the 200-byte event that asks for it; a
+# subscriber that genuinely needs it pulls it by bounded schema parts.
+snapshot_seconds = 3600
+
 # Handle subscribe event from a remote user
 def event_subscribe(e):
 	crm_id = e.header("to")
@@ -7180,6 +8080,11 @@ def event_subscribe(e):
 	subscriber_id = e.header("from")
 	if not mochi.text.valid(subscriber_id, "entity"):
 		return
+	# The owner's own identity anchors the CRM as its first subscriber
+	# (get_owner_identity); a subscribe from it would move that row behind the
+	# members who joined since.
+	if subscriber_id == get_owner_identity(crm_id):
+		return
 
 	# Check subscriber has at least view access
 	if not check_crm_access(subscriber_id, crm_id, "view"):
@@ -7190,6 +8095,7 @@ def event_subscribe(e):
 		return
 
 	now = mochi.time.now()
+	existing = mochi.db.row("select name, sent from subscribers where crm=? and id=?", crm_id, subscriber_id)
 	row_merge("subscribers", ["crm", "id"], {"crm": crm_id, "id": subscriber_id, "name": name, "subscribed": now})
 	# Record them for replay now rather than waiting for the next broadcast to
 	# do it, so a gap opening before that can still be healed.
@@ -7202,10 +8108,21 @@ def event_subscribe(e):
 	if fingerprint:
 		mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
 
-	# Sync all existing crm data to the new subscriber
-	send_crm_data(crm_id, subscriber_id)
+	# The members' copies of the roster learn of a new member, or a new name.
+	if not existing or existing["name"] != name:
+		broadcast_event(crm_id, "member/add", {"crm": crm_id, "id": subscriber_id, "name": name})
 
-# Handle unsubscribe event from a remote user
+	# Sync all existing crm data to a new subscriber, or to one not sent it
+	# within snapshot_seconds; the subscriber's own pull fills its replica
+	# meanwhile (action_subscribe).
+	if not existing or now - (existing["sent"] or 0) >= snapshot_seconds:
+		send_crm_data(crm_id, [subscriber_id])
+		row_set("subscribers", "crm=? and id=?", [crm_id, subscriber_id], {"sent": now})
+
+# Handle unsubscribe event from a remote user. The owner's own identity anchors
+# the CRM (get_owner_identity) and is never a member that leaves. What a member
+# did stays in the activity log: only their watchers go with them
+# (subscriber_remove), and the members who remain are told.
 def event_unsubscribe(e):
 	crm_id = e.header("to")
 
@@ -7214,16 +8131,16 @@ def event_unsubscribe(e):
 		return
 
 	subscriber_id = e.header("from")
-
-	# Clean up watchers created by this subscriber
-	row_remove("watchers", "user=? and object in (select id from objects where crm=?)", [subscriber_id, crm_id])
-	# Clean up activity records by this subscriber
-	mochi.db.execute("delete from activity where user=? and object in (select id from objects where crm=?)", subscriber_id, crm_id)
-
-	# Remove subscriber
-	row_remove("subscribers", "crm=? and id=?", [crm_id, subscriber_id])
+	if not subscriber_id or subscriber_id == get_owner_identity(crm_id):
+		return
+	# Core's replay record goes even when the row went earlier.
+	held = mochi.db.exists("select 1 from subscribers where crm=? and id=?", crm_id, subscriber_id)
+	subscriber_remove(crm_id, subscriber_id)
+	if not held:
+		return
 	# Update crm timestamp
 	row_set("crms", "id=?", [crm_id], {"updated": mochi.time.now()})
+	broadcast_event(crm_id, "member/remove", {"crm": crm_id, "id": subscriber_id})
 	# Send websocket notification
 	fingerprint = mochi.entity.fingerprint(crm_id)
 	if fingerprint:
@@ -7263,9 +8180,9 @@ def event_access_revoke(e):
 # ============================================================================
 
 def sequence(value):
-	"""A peer-supplied sequence, or empty. Iterating a string yields its
-	characters and a dict its keys, both of which reach the element checks
-	looking like data; an int aborts the handler outright.
+	"""A peer-supplied sequence, or empty. Iterating a string or an int raises,
+	ending the handler, and a dict yields its keys, which reach the element
+	checks looking like data.
 
 	Both types are accepted because core encodes a JSON array as a Starlark
 	tuple, not a list (sl_encode, []any -> sl.Tuple), so a list-only test
@@ -7286,10 +8203,11 @@ def sync_element(item, keys):
 
 # batch_design_reconcile(crm_id, e) removes, for each class a complete sync
 # batch names with its parents, the parents it no longer names, and for each
-# view it names, the fields and classes the view no longer names.
+# view it names, the fields and classes the view no longer names; and, from an
+# owner that sends its roster, the members it no longer names.
 def batch_design_reconcile(crm_id, e):
 	for t in sequence(e.content("classes")):
-		if not sync_element(t, ["id", "name"]):
+		if not sync_element(t, ["id", "name"]) or type(t["id"]) != "string":
 			continue
 		parents = [p for p in sequence(t.get("parents")) if type(p) == "string"]
 		if not parents:
@@ -7298,18 +8216,53 @@ def batch_design_reconcile(crm_id, e):
 			if row["parent"] not in parents:
 				row_remove("hierarchy", "crm=? and class=? and parent=?", [crm_id, t["id"], row["parent"]])
 	for v in sequence(e.content("views")):
-		if not sync_element(v, ["id", "name", "viewtype"]):
+		if not sync_element(v, ["id", "name", "viewtype"]) or type(v["id"]) != "string":
 			continue
-		fields_csv = v.get("fields", "")
-		fields = fields_csv.split(",") if type(fields_csv) == "string" else []
+		fields = text(v.get("fields")).split(",")
 		for row in mochi.db.rows("select field from view_fields where crm=? and view=?", crm_id, v["id"]) or []:
 			if row["field"] not in fields:
 				row_remove("view_fields", "crm=? and view=? and field=?", [crm_id, v["id"], row["field"]])
-		classes_csv = v.get("classes", "")
-		classes = classes_csv.split(",") if type(classes_csv) == "string" else []
+		classes = text(v.get("classes")).split(",")
 		for row in mochi.db.rows("select class from view_classes where crm=? and view=?", crm_id, v["id"]) or []:
 			if row["class"] not in classes:
 				row_remove("view_classes", "crm=? and view=? and class=?", [crm_id, v["id"], row["class"]])
+	members = e.content("members")
+	if type(members) in ["list", "tuple"]:
+		named = {text(record(m).get("id")): True for m in members}
+		for row in mochi.db.rows("select id from subscribers where crm=?", crm_id) or []:
+			if row["id"] not in named:
+				row_remove("subscribers", "crm=? and id=?", [crm_id, row["id"]])
+
+# batch_comments(crm_id, object_id, comments, now) -> whether a comment was
+# left out because it answers one the replica does not hold yet: writes the
+# comments a batch carries for one object that the replica does not hold, a
+# reply only once the comment it answers is held, as schema_comments does.
+def batch_comments(crm_id, object_id, comments, now):
+	pending = []
+	for c in sequence(comments):
+		if not sync_element(c, ["id"]) or not identifier(c["id"]):
+			continue
+		# Skip a comment id already owned by another CRM's object, or held
+		# by an object.
+		if foreign_comment(c["id"], crm_id):
+			continue
+		if not mochi.db.exists("select 1 from comments where id=?", c["id"]):
+			pending.append(c)
+	for _ in range(len(pending)):
+		if not pending:
+			break
+		waiting = []
+		for c in pending:
+			parent = text(c.get("parent"))
+			place = comment_parent_check(c["id"], object_id, parent)
+			if place == "late":
+				waiting.append(c)
+			elif place == "ok":
+				row_merge("comments", ["id"], {"id": c["id"], "object": object_id, "parent": parent, "author": text(c.get("author")), "name": text(c.get("name")), "content": text(c.get("content")), "created": number(c.get("created"), now), "edited": number(c.get("edited"))})
+		if len(waiting) == len(pending):
+			break
+		pending = waiting
+	return len(pending) > 0
 
 def event_sync_batch(e):
 	# Sync is sent from the CRM entity (p2p_headers(crm_id, ...)), so the
@@ -7326,48 +8279,58 @@ def event_sync_batch(e):
 	schema_cancel(crm_id)
 	now = mochi.time.now()
 
-	# Process classes
+	# Process classes. Every field of every row is reduced to the type its
+	# column holds (class_row, field_row, option_row, view_row).
 	for t in sequence(e.content("classes")):
 		if not sync_element(t, ["id", "name"]):
 			continue
-		row_merge("classes", ["crm", "id"], {"crm": crm_id, "id": t["id"], "name": t["name"], "rank": t.get("rank", 0), "title": t.get("title", "title")})
+		row = class_row(crm_id, t)
+		if not row:
+			continue
+		if "title" not in t:
+			row["title"] = "title"
+		row_merge("classes", ["crm", "id"], row)
 		# Hierarchy, added here; the parents it no longer names go once the
 		# sync is complete (batch_design_reconcile).
 		for p in sequence(t.get("parents")):
 			if type(p) != "string":
 				continue
-			row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": t["id"], "parent": p})
+			row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": row["id"], "parent": p})
 		# Fields
 		for f in sequence(t.get("fields")):
 			if not sync_element(f, ["id", "name", "fieldtype"]):
 				continue
-			field = {"crm": crm_id, "class": t["id"], "id": f["id"], "name": f["name"], "fieldtype": f["fieldtype"], "flags": f.get("flags", ""), "multi": f.get("multi", 0), "rank": f.get("rank", 0), "card": f.get("card", ""), "position": f.get("position", ""), "rows": f.get("rows", 0)}
-			field.update(field_limits(f))
-			row_merge("fields", ["crm", "class", "id"], field)
+			field = field_row(crm_id, row["id"], f)
+			if not field:
+				continue
+			field_merge(field)
 			# Options
 			for o in sequence(f.get("options")):
 				if not sync_element(o, ["id", "name"]):
 					continue
-				row_merge("options", ["crm", "class", "field", "id"], {"crm": crm_id, "class": t["id"], "field": f["id"], "id": o["id"], "name": o["name"], "colour": o.get("colour", "#94a3b8"), "icon": o.get("icon", ""), "rank": o.get("rank", 0)})
+				option = option_row(crm_id, row["id"], field["id"], o)
+				if option:
+					row_merge("options", ["crm", "class", "field", "id"], option)
 
 	# Process views
 	for v in sequence(e.content("views")):
 		if not sync_element(v, ["id", "name", "viewtype"]):
 			continue
-		row_merge("views", ["crm", "id"], {"crm": crm_id, "id": v["id"], "name": v["name"], "viewtype": v["viewtype"], "filter": v.get("filter", ""), "columns": v.get("columns", ""), "rows": v.get("rows", ""), "sort": v.get("sort", ""), "direction": v.get("direction", ""), "rank": v.get("rank", 0), "border": v.get("border", "")})
+		row = view_row(crm_id, v)
+		if not row:
+			continue
+		row_merge("views", ["crm", "id"], row)
 		# View fields and classes, added here; the ones a view no longer names
 		# go once the sync is complete (batch_design_reconcile).
-		fields_csv = v.get("fields", "")
-		if type(fields_csv) == "string" and fields_csv:
-			for i, field_id in enumerate(fields_csv.split(",")):
-				if field_id:
-					row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": v["id"], "field": field_id, "rank": i})
-		classes_csv = v.get("classes", "")
-		if type(classes_csv) == "string" and classes_csv:
-			for class_id in classes_csv.split(","):
-				if class_id:
-					row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": v["id"], "class": class_id})
+		for i, field_id in enumerate(text(v.get("fields")).split(",")):
+			if field_id:
+				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": row["id"], "field": field_id, "rank": i})
+		# A class the replica does not hold would fail the row's foreign key.
+		for class_id in text(v.get("classes")).split(","):
+			if class_id and schema_class(crm_id, class_id):
+				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": row["id"], "class": class_id})
 	# Process objects
+	late = False
 	for obj in sequence(e.content("objects")):
 		if not sync_element(obj, ["id"]) or not identifier(obj["id"]):
 			continue
@@ -7377,41 +8340,56 @@ def event_sync_batch(e):
 		# colliding id (mirrors insert_schema's foreign_object guard).
 		if foreign_object(obj["id"], crm_id):
 			continue
+		# The object's version (version_take): a copy of an object the batch
+		# carries at a later version takes its row, and its values only while
+		# no later change has reached it first. From an owner that predates
+		# versions, an object held already keeps its row.
+		version = owner_version(obj.get("version"))
+		row = {"id": obj["id"], "crm": crm_id, "class": text(obj.get("class")), "parent": text(obj.get("parent")), "rank": rank_copy(obj.get("rank")), "created": number(obj.get("created"), now), "updated": number(obj.get("updated"), now), "version": version or 0}
 		if not mochi.db.exists("select 1 from objects where id=?", obj["id"]):
-			row_merge("objects", ["id"], {"id": obj["id"], "crm": crm_id, "class": obj.get("class", ""), "parent": obj.get("parent", ""), "rank": obj.get("rank", 0), "created": obj.get("created", now), "updated": obj.get("updated", now)})
-		# Values
-		values = obj.get("values")
-		if values:
+			# A class the replica does not hold would fail the row's foreign
+			# key and abort the batch; the pull below brings both.
+			if not schema_class(crm_id, row["class"]):
+				late = True
+				continue
+			row_merge("objects", ["id"], row)
+		elif version != None and schema_class(crm_id, row["class"]):
+			row_set("objects", "id=? and crm=? and version<?", [obj["id"], crm_id, version], {k: row[k] for k in row if k not in ["id", "crm"]})
+		# Values, each through the one replica value writer (value_write).
+		values = record(obj.get("values"))
+		if values and (version == None or mochi.db.exists("select 1 from objects where id=? and crm=? and version<=?", obj["id"], crm_id, version)):
 			for field, value in values.items():
-				row_merge("values", ["object", "field"], {"object": obj["id"], "field": field, "value": value})
-		# Comments
-		for c in sequence(obj.get("comments")):
-			if not sync_element(c, ["id"]) or not identifier(c["id"]):
-				continue
-			# Skip a comment id already owned by another CRM's object, or held
-			# by an object.
-			if foreign_comment(c["id"], crm_id):
-				continue
-			if not mochi.db.exists("select 1 from comments where id=?", c["id"]):
-				row_merge("comments", ["id"], {"id": c["id"], "object": obj["id"], "parent": c.get("parent", ""), "author": c.get("author", ""), "name": c.get("name", ""), "content": c.get("content", ""), "created": c.get("created", now), "edited": c.get("edited", 0)})
+				value_write(crm_id, obj["id"], field, value)
+		# Comments, a reply only under a comment of the same object.
+		if batch_comments(crm_id, obj["id"], obj.get("comments"), now):
+			late = True
 		# Activity history
 		for act in sequence(obj.get("activity")):
 			if not sync_element(act, ["id"]) or not identifier(act["id"]):
 				continue
+			if not mochi.db.exists("select 1 from objects where id=? and crm=?", obj["id"], crm_id):
+				continue
 			mochi.db.execute(
 				"insert or ignore into activity (id, object, user, action, field, oldvalue, newvalue, created) values (?, ?, ?, ?, ?, ?, ?, ?)",
-				act["id"], obj["id"], act.get("user", ""), act.get("action", ""),
-				act.get("field", ""), act.get("oldvalue", ""), act.get("newvalue", ""),
-				act.get("created", now)
+				act["id"], obj["id"], text(act.get("user")), text(act.get("action")),
+				text(act.get("field")), text(act.get("oldvalue")), text(act.get("newvalue")),
+				number(act.get("created"), now)
 			)
 
 	# Process links
 	for l in sequence(e.content("links")):
 		if not sync_element(l, ["source", "target"]):
 			continue
-		if not link_endpoints_bound(crm_id, l["source"], l["target"]):
+		if not link_endpoints_bound(crm_id, text(l["source"]), text(l["target"])):
 			continue
-		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": l["source"], "target": l["target"], "linktype": l.get("linktype", "relates"), "created": l.get("created", 0)})
+		row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": l["source"], "target": l["target"], "linktype": link_type(l.get("linktype")), "created": number(l.get("created"))})
+
+	# The roster, and which member owns the CRM.
+	if e.content("owner"):
+		member_owner(crm_id, e.content("owner"))
+	for m in sequence(e.content("members")):
+		m = record(m)
+		member_store(crm_id, m.get("id"), m.get("name"))
 
 	# Once every chunk of the sync has landed, whatever order they arrived in:
 	# drop the parents, view fields and view classes the batch no longer names,
@@ -7430,16 +8408,27 @@ def event_sync_batch(e):
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
+	# A reply whose comment this batch did not bring, or an object whose class
+	# it did not, from a chunk not yet landed or a change since: the replica
+	# pulls what it lacks.
+	if late:
+		request_resync(crm_id)
 
 # Tell the owner to drop this member when a broadcast arrives for a CRM not held
 # locally. Subscribe writes the local row before notifying the owner, so a
 # missing row here is always a stale roster entry, never an in-flight subscribe.
-# Broadcast headers invert: from=crm, to=member.
+# Broadcast headers invert: from=crm, to=member. A CRM this user owns is never
+# stale: a message from it to one of this user's own identities (core delivers
+# those, broadcast or not) would otherwise unsubscribe the owner from their own
+# CRM.
 def unsubscribe_stale(e):
 	crm_id = e.header("from")
 	member_id = e.header("to")
-	if crm_id and member_id:
-		mochi.message.send(p2p_headers(member_id, crm_id, "unsubscribe"), {})
+	if not crm_id or not member_id:
+		return
+	if mochi.db.exists("select 1 from crms where id=? and owner=1", crm_id):
+		return
+	mochi.message.send(p2p_headers(member_id, crm_id, "unsubscribe"), {})
 
 def verify_subscription(e):
 	# Broadcasts are sent from the CRM entity itself (broadcast_event uses
@@ -7463,13 +8452,56 @@ def event_crm_update(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
+	# Each as the owner may set it (crm_metadata); one that is not leaves the
+	# stored one.
 	name = e.content("name")
 	description = e.content("description")
-	if name != None:
+	if name != None and crm_metadata(name, ""):
 		row_set("crms", "id=?", [crm_id], {"name": name})
-	if description != None:
+	if description != None and crm_metadata("-", description):
 		row_set("crms", "id=?", [crm_id], {"description": description})
 	row_set("crms", "id=?", [crm_id], {"updated": mochi.time.now()})
+	fp = mochi.entity.fingerprint(crm_id)
+	if fp:
+		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
+
+# The owner replaced the design wholesale (a design import, or a data import
+# that applied one): pull the CRM afresh at once, a pull that prunes, so what
+# the old design held and the new one dropped leaves the copy too.
+def event_design_replace(e):
+	crm_id = verify_subscription(e)
+	if not crm_id:
+		return
+	# Development value "schema/forced": the seconds this pull may spend on
+	# parts after its first, where SCHEMA_TIME is not wanted.
+	budget = development("schema/forced", -1)
+	request_resync(crm_id, False, budget if budget >= 0 else None, True)
+	fp = mochi.entity.fingerprint(crm_id)
+	if fp:
+		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
+
+# A member joined the CRM, or changed the name they go by: the copy's roster
+# (subscribers) names them, so the people list, the owner's name and their
+# avatar read as they do on the owner.
+def event_member_add(e):
+	crm_id = verify_subscription(e)
+	if not crm_id:
+		return
+	if not member_store(crm_id, e.content("id"), e.content("name")):
+		return
+	fp = mochi.entity.fingerprint(crm_id)
+	if fp:
+		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
+
+# A member left the CRM, or lost access to it.
+def event_member_remove(e):
+	crm_id = verify_subscription(e)
+	if not crm_id:
+		return
+	id = e.content("id")
+	if type(id) != "string" or not id:
+		return
+	row_remove("subscribers", "crm=? and id=?", [crm_id, id])
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
@@ -7488,21 +8520,22 @@ def event_object_create(e):
 	# foreign_object guard.
 	if foreign_object(object_id, crm_id):
 		return
-	class_id = e.content("class") or ""
+	class_id = text(e.content("class"))
 	# Skip when the class isn't local yet — objects(crm,class) FK would
 	# otherwise abort the handler. Resync pulls the canonical schema so
 	# future events apply cleanly.
-	if class_id and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id):
+	if not class_id or not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id):
 		request_resync(crm_id)
 		return
+	version = owner_version(e.content("version"))
 	if not mochi.db.exists("select 1 from objects where id=?", object_id):
-		row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": class_id, "parent": e.content("parent") or "", "rank": e.content("rank") or 0, "created": e.content("created") or mochi.time.now(), "updated": e.content("updated") or mochi.time.now()})
-	# Store field values included in the broadcast
-	values = e.content("values") or {}
-	for field, value in values.items():
-		if value_refused(crm_id, object_id, field, value):
-			continue
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
+		row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": class_id, "parent": text(e.content("parent")), "rank": rank_copy(e.content("rank")), "created": number(e.content("created")) or mochi.time.now(), "updated": number(e.content("updated")) or mochi.time.now(), "version": version or 0})
+	# Store field values included in the broadcast, not over a later change of
+	# the object that landed first, each through the one replica value writer.
+	values = record(e.content("values"))
+	if values and mochi.db.exists("select 1 from objects where id=? and crm=? and version<=?", object_id, crm_id, version or 0):
+		for field, value in values.items():
+			value_write(crm_id, object_id, field, value)
 	user = e.content("user") or ""
 	# Activity history arrives separately via the activity/log broadcast,
 	# so we don't insert a local row here (it would have a different UID
@@ -7513,7 +8546,7 @@ def event_object_create(e):
 	# Auto-watch creator locally (safety net for when forward_to_owner response is lost)
 	local_id = e.header("to")
 	if user and user == local_id:
-		row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": e.content("created") or mochi.time.now()})
+		row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": number(e.content("created")) or mochi.time.now()})
 	# Notify local user about new object
 	if local_id and local_id != user:
 		crm = get_crm(crm_id)
@@ -7521,9 +8554,7 @@ def event_object_create(e):
 			obj = mochi.db.row("select class from objects where id=?", object_id)
 			if obj:
 				title = get_object_display(crm, obj, object_id)
-				fp2 = mochi.entity.fingerprint(crm_id)
-				url = "/crm/" + fp2 + "/" + object_id if fp2 else "/crm"
-				notify("update/created", crm_id, title, mochi.app.label("notifications.body.created"), url, event_id="update/created:" + object_id)
+				notify("update/created", object_id, title, mochi.app.label("notifications.body.created"), object_url(crm_id, object_id), "update/created:" + object_id, crm["name"])
 
 # Object updated
 def event_object_update(e):
@@ -7541,30 +8572,48 @@ def event_object_update(e):
 		request_resync(crm_id)
 		return
 
-	# LWW gate: drop the event when its `updated` is not newer than the local row,
-	# so concurrent reparent/reclass from different hosts lose deterministically.
-	# Senders without the field fall back to local now.
+	# The owner's version of the object for the change (version_take): one no
+	# newer than this copy's, which a later change or a pull has reached, is
+	# dropped. The events of one change carry one version, so a copy at it takes
+	# them all. From an owner that predates versions, events are ordered by the
+	# owner's time instead, an update no newer than the copy's dropped. Senders
+	# without the time fall back to local now.
 	now = mochi.time.now()
+	version = owner_version(e.content("version"))
 	incoming = str(e.content("updated", "0"))
 	if mochi.text.valid(incoming, "integer"):
 		incoming = int(incoming)
 	else:
 		incoming = 0
-	if incoming:
-		local = mochi.db.row("select updated from objects where id=? and crm=?", object_id, crm_id)
+	local = mochi.db.row("select updated, version from objects where id=? and crm=?", object_id, crm_id)
+	if version != None:
+		if local and (local["version"] or 0) > version:
+			return
+	elif incoming:
 		if local and local["updated"] and incoming <= local["updated"]:
 			return
 
+	# A class not held here yet, from a class event that has not landed, would
+	# fail the write's foreign key and lose the update; the resync brings both.
 	class_id = e.content("class")
+	if class_id and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id):
+		request_resync(crm_id)
+		return
+	# No rank: an owner sends a move's keys in object/ranks, which checks each,
+	# and no owner since that event's introduction has sent one here.
 	parent = e.content("parent")
-	rank = e.content("rank")
+	updates = {"updated": incoming if incoming else now}
 	if class_id:
-		row_set("objects", "id=? and crm=?", [object_id, crm_id], {"class": class_id})
+		updates["class"] = class_id
 	if parent != None:
-		row_set("objects", "id=? and crm=?", [object_id, crm_id], {"parent": parent})
-	if rank != None:
-		row_set("objects", "id=? and crm=?", [object_id, crm_id], {"rank": rank})
-	row_set("objects", "id=? and crm=?", [object_id, crm_id], {"updated": incoming if incoming else now})
+		updates["parent"] = parent
+	# The version checked again in the same statement, so an answer landing
+	# since the read is not undone.
+	if version != None:
+		updates["version"] = version
+		row_set("objects", "id=? and crm=? and version<=?", [object_id, crm_id, version], updates)
+	else:
+		row_set("objects", "id=? and crm=?", [object_id, crm_id], updates)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "object/update", "crm": crm_id, "id": object_id})
@@ -7573,24 +8622,83 @@ def event_object_update(e):
 		user = e.content("user") or ""
 		local_id = e.header("to")
 		if local_id:
-			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"))
+			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"), occurrence(version, incoming))
 
-# Batched rank update from a move, applied under the same subscription check and
-# websocket notice as object/update. No LWW gate: ranks come from the owner's
-# authoritative renumber, and the next move re-broadcasts the scope.
+# owner_time(value) -> int or None: an owner's updated time as an event or an
+# answer carries it, an integer or its string; None for anything else.
+def owner_time(value):
+	value = str(value) if value != None else ""
+	return int(value) if mochi.text.valid(value, "integer") else None
+
+# owner_version(value) -> int or None: an object's version as an owner's event
+# or answer carries it (version_take), an integer or its string; None from an
+# owner that predates versions, whose changes are ordered by its time instead.
+def owner_version(value):
+	return owner_time(value)
+
+# ranks_apply(crm_id, ranks, time=None, answer=False, handle=None) -> (whether
+# any, whether one names an object this copy lacks): write the owner's keys, a
+# list of {id, rank, version}, to the CRM's objects they name, with the owner's
+# updated time on the one the move changed. An object the owner only re-keyed
+# keeps its time. A key no owner mints, one not canonical or past RANK_LENGTH,
+# is skipped, as object_replicate takes only a canonical one. An entry with
+# its object's version is skipped when the copy's version is past it: an
+# answer can land after the broadcast of a later change, a re-key included,
+# and would put it back. With answer, the entries of the owner's answer to a
+# forwarded move, the version is kept only when it is the next after the
+# copy's (answer_claim). An entry from an owner that predates versions is
+# skipped when the copy's time for its object is later than the owner's for
+# the key, the entry's own or the move's (time).
+# The caller pulls the CRM for an object this copy does not hold, as
+# values/update does. Within a transaction (handle) every read and write goes
+# through it.
+def ranks_apply(crm_id, ranks, time=None, answer=False, handle=None):
+	database = handle or mochi.db
+	if type(ranks) not in ("list", "tuple") or not ranks:
+		return False, False
+	missing = False
+	for r in ranks:
+		if type(r) != "dict":
+			continue
+		obj_id = r.get("id")
+		rank = r.get("rank")
+		if type(obj_id) != "string" or not obj_id or not rank_valid(rank):
+			continue
+		local = database.row("select updated, version from objects where id=? and crm=?", obj_id, crm_id)
+		if not local:
+			missing = True
+			continue
+		updated = owner_time(r.get("updated"))
+		version = owner_version(r.get("version"))
+		changes = {"rank": rank}
+		if updated:
+			changes["updated"] = updated
+		if version != None:
+			held = local["version"] or 0
+			if held > version:
+				continue
+			if not answer or held >= version - 1:
+				changes["version"] = version
+			row_set("objects", "id=? and crm=? and version=?", [obj_id, crm_id, held], changes, handle)
+			continue
+		since = updated or time
+		if since and (local["updated"] or 0) > since:
+			continue
+		row_set("objects", "id=? and crm=?", [obj_id, crm_id], changes, handle)
+	return True, missing
+
+# The keys a move wrote, applied under the same subscription check and websocket
+# notice as object/update, each unless this copy holds a later change of its
+# object (ranks_apply).
 def event_object_ranks(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	ranks = e.content("ranks") or []
-	if not ranks:
+	applied, missing = ranks_apply(crm_id, e.content("ranks"), owner_time(e.content("updated")))
+	if missing:
+		request_resync(crm_id)
+	if not applied:
 		return
-	now = mochi.time.now()
-	for r in ranks:
-		obj_id = r.get("id")
-		rank = r.get("rank")
-		if obj_id and rank != None:
-			row_set("objects", "id=? and crm=?", [obj_id, crm_id], {"rank": rank, "updated": now})
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "object/ranks", "crm": crm_id})
@@ -7612,7 +8720,7 @@ def event_object_delete(e):
 	user = e.content("user") or ""
 	local_id = e.header("to")
 	if local_id:
-		notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.deleted"))
+		notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.deleted"), "deleted")
 	delete_object_local(crm_id, object_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
@@ -7624,9 +8732,9 @@ def event_values_update(e):
 	if not crm_id:
 		return
 	object_id = e.content("id")
-	if not object_id:
+	if type(object_id) != "string" or not object_id:
 		return
-	values = e.content("values")
+	values = record(e.content("values"))
 	if not values:
 		return
 	# Skip when the referenced object isn't local yet. The values.object FK
@@ -7636,11 +8744,29 @@ def event_values_update(e):
 	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 		request_resync(crm_id)
 		return
+	# The owner's time for the change, as object/update and object/ranks carry
+	# it: this server's own would run ahead of the owner's after a change that
+	# wrote no key. An owner that predates sending it leaves the copy's time as
+	# it was. With the object's version, the values are written only when the
+	# copy's is not past it (event_object_update), the version kept with them in
+	# one transaction, so an answer landing beside them does not interleave.
+	updated = owner_time(e.content("updated"))
+	version = owner_version(e.content("version"))
+	handle = mochi.db.transaction() if version != None else None
+	if handle:
+		changes = {"version": version}
+		if updated:
+			changes["updated"] = updated
+		row_set("objects", "id=? and crm=? and version<=?", [object_id, crm_id, version], changes, handle)
+		if not handle.exists("select 1 from objects where id=? and crm=? and version=?", object_id, crm_id, version):
+			handle.rollback()
+			return
 	for field in values:
-		if value_refused(crm_id, object_id, field, values[field]):
-			continue
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": values[field]})
-	row_set("objects", "id=? and crm=?", [object_id, crm_id], {"updated": mochi.time.now()})
+		value_write(crm_id, object_id, field, values[field], handle)
+	if handle:
+		handle.commit()
+	elif updated:
+		row_set("objects", "id=? and crm=?", [object_id, crm_id], {"updated": updated})
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "values/update", "crm": crm_id, "id": object_id})
@@ -7660,18 +8786,11 @@ def event_values_update(e):
 							crm_id, obj_row["class"], field)
 						if field_row and field_row["fieldtype"] == "user":
 							assigned = True
-							crm = get_crm(crm_id)
-							if crm:
-								obj = mochi.db.row("select class from objects where id=?", object_id)
-								if obj:
-									title = get_object_display(crm, obj, object_id)
-									fp2 = mochi.entity.fingerprint(crm_id)
-									url = "/crm/" + fp2 + "/" + object_id if fp2 else "/crm"
-									notify("assignment", crm_id, title, mochi.app.label("notifications.body.assigned_to_you"), url, event_id="assignment:" + object_id + ":" + local_id)
+							notify_assigned(crm_id, object_id, local_id, occurrence(version, updated))
 							# Auto-watch on assignment
 							row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": mochi.time.now()})
 			if not assigned:
-				notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"))
+				notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.updated"), occurrence(version, updated))
 
 # Activity row replicated from owner — insert with the same UID so the
 # activity table converges across hosts. If the referenced object isn't
@@ -7683,7 +8802,7 @@ def event_activity_log(e):
 		return
 	activity_id = e.content("id")
 	object_id = e.content("object")
-	if not identifier(activity_id) or not object_id:
+	if not identifier(activity_id) or type(object_id) != "string" or not object_id:
 		return
 	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 		request_resync(crm_id)
@@ -7693,11 +8812,13 @@ def event_activity_log(e):
 		created = mochi.time.now()
 	else:
 		created = int(created)
+	# Each column is reduced to its type before it is bound: a list is spread
+	# over the placeholders after it, misaligning the row's own columns.
 	mochi.db.execute(
 		"insert or ignore into activity (id, object, user, action, field, oldvalue, newvalue, created) values (?, ?, ?, ?, ?, ?, ?, ?)",
-		activity_id, object_id, e.content("user") or "",
-		e.content("action") or "", e.content("field") or "",
-		e.content("oldvalue") or "", e.content("newvalue") or "",
+		activity_id, object_id, text(e.content("user")),
+		text(e.content("action")), text(e.content("field")),
+		text(e.content("oldvalue")), text(e.content("newvalue")),
 		created
 	)
 	fp = mochi.entity.fingerprint(crm_id)
@@ -7750,10 +8871,17 @@ def event_comment_submit(e):
 	# which carries on with what follows rather than leave the comment
 	# unannounced.
 	now = mochi.time.now()
-	landed = mochi.db.row("select object, author from comments where id=?", comment_id)
+	landed = mochi.db.row("select object, author, parent, name, content, created from comments where id=?", comment_id)
 	if landed:
 		if landed["object"] != object_id or landed["author"] != sender:
 			return
+		# The redelivery carries on with the comment as it landed, not as this
+		# frame words it: told to watchers and read for mentions, the frame's
+		# text would name people the stored comment never named and rewrite the
+		# notices its first delivery sent.
+		parent = landed["parent"]
+		name = landed["name"]
+		content = landed["content"]
 	elif identifier_held(comment_id):
 		return
 	else:
@@ -7774,53 +8902,18 @@ def event_comment_submit(e):
 	comment_event = {
 		"crm": crm_id, "object": object_id, "id": comment_id,
 		"parent": parent, "author": sender, "name": name,
-		"content": content.strip(), "created": now, "user": sender
+		"content": content.strip(), "created": landed["created"] if landed else now, "user": sender
 	}
 	if attachments:
 		comment_event["attachments"] = attachments
 	broadcast_event(crm_id, "comment/create", comment_event, exclude=sender)
 	# Notify watchers
 	owner_id = get_owner_identity(crm_id)
-	excerpt = content.strip()[:80]
-	notify_watchers(object_id, crm_id, owner_id, sender, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt))
-	# A subscriber's comment can name someone too. Without this, being
-	# mentioned only notified you when the CRM's owner typed it.
-	notify_mentions(object_id, crm_id, content, sender, name)
-
-# Attachment submitted by subscriber
-def event_attachment_submit(e):
-	crm_id = e.header("to")
-	crm = mochi.db.row("select * from crms where id=? and owner=1", crm_id)
-	if not crm:
-		return
-	sender = e.header("from")
-	if not check_crm_access(sender, crm_id, "write"):
-		return
-	object_id = e.content("object")
-	if not object_id:
-		return
-	if not mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id):
-		return
-	now = mochi.time.now()
-	row_set("objects", "id=?", [object_id], {"updated": now})
-	names = e.content("names") or []
-	for name in names:
-		log_activity(object_id, sender, "attached", "", "", name)
-	# Store the legacy metadata-only submission (subscribers not yet on the
-	# push flow) and take the bytes in from the sender while it is online.
-	attachments = e.content("attachments") or []
-	if attachments:
-		attachment_accept(attachments, sender, object_id, crm_id)
-	# Broadcast to other subscribers with attachment metadata
-	if attachments:
-		broadcast_event(crm_id, "attachment/add", {
-			"crm": crm_id, "object": object_id,
-			"attachments": attachments
-		}, exclude=sender)
-	# Send WebSocket notification to owner for real-time UI updates
-	fp = mochi.entity.fingerprint(crm_id)
-	if fp:
-		mochi.websocket.write(fp, {"type": "attachment/create", "crm": crm_id, "object": object_id})
+	notify_watchers(object_id, crm_id, owner_id, sender, comment_body(name, content), "comment:" + comment_id)
+	# A subscriber's comment can name someone too, by the ids its client lists
+	# where it lists them. Without this, being mentioned only notified you when
+	# the CRM's owner typed it.
+	notify_mentions(object_id, crm_id, content, sender, name, comment_id, mentions_input(e.content("mentions")), landed != None)
 
 # Attachment metadata received from owner
 def event_attachment_add(e):
@@ -7831,7 +8924,7 @@ def event_attachment_add(e):
 	attachments = e.content("attachments") or []
 	# Only attach to an object that belongs to this crm.
 	if attachments and object_id and mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-		attachment_store(attachments, e.header("from"), object_id)
+		attachment_store(attachments, e.header("from"), object_id)  # attachment-ok: verify_subscription holds the sender to the CRM, and the object is the CRM's
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "attachment/create", "crm": crm_id, "object": object_id})
@@ -7845,7 +8938,7 @@ def event_attachment_remove(e):
 	# Bind the attachment to an object/comment in this crm before deleting
 	# (mirrors serve_attachment) so a colliding id can't reach another crm's.
 	if attachment_id and attachment_in_crm(attachment_id, crm_id):
-		attachment_delete(attachment_id)
+		attachment_delete(attachment_id)  # attachment-ok: verify_subscription holds the sender to the CRM, and the attachment is bound to it
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "attachment/delete", "crm": crm_id, "attachment": attachment_id})
@@ -7863,11 +8956,21 @@ def event_comment_create(e):
 		return
 	# Skip when the comment's object isn't local yet — comments.object FK
 	# would otherwise abort the handler and the comment would be lost.
-	if not object_id or not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+	if type(object_id) != "string" or not object_id or not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 		request_resync(crm_id)
 		return
 	if not mochi.db.exists("select 1 from comments where id=?", comment_id):
-		row_merge("comments", ["id"], {"id": comment_id, "object": object_id, "parent": e.content("parent") or "", "author": e.content("author") or "", "name": e.content("name") or "", "content": e.content("content") or "", "created": e.content("created") or mochi.time.now(), "edited": 0})
+		# A reply hangs only under another comment of the same object, and
+		# never closes a loop of replies; one under a comment not held yet came
+		# out of order, and the pull brings both.
+		parent = text(e.content("parent"))
+		place = comment_parent_check(comment_id, object_id, parent)
+		if place == "late":
+			request_resync(crm_id)
+			return
+		if place != "ok":
+			return
+		row_merge("comments", ["id"], {"id": comment_id, "object": object_id, "parent": parent, "author": text(e.content("author")), "name": text(e.content("name")), "content": text(e.content("content")), "created": number(e.content("created")) or mochi.time.now(), "edited": 0})
 	# The object was checked against this CRM; the id was not. Without this the
 	# owner of a CRM we subscribe to names a comment in a different CRM, and its
 	# attachments then resolve to bytes held by that owner.
@@ -7876,7 +8979,7 @@ def event_comment_create(e):
 	# Store attachment metadata from the event
 	attachments = e.content("attachments") or []
 	if attachments:
-		attachment_store(attachments, e.header("from"), comment_id, kind="comment")
+		attachment_store(attachments, e.header("from"), comment_id, kind="comment")  # attachment-ok: verify_subscription holds the sender to the CRM, and comment_bound binds the comment to its object
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "comment/create", "crm": crm_id, "object": e.content("object")})
@@ -7888,10 +8991,8 @@ def event_comment_create(e):
 		if object_id and local_id:
 			# Auto-watch commenter locally (safety net for when forward_to_owner response is lost)
 			if user and user == local_id:
-				row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": e.content("created") or mochi.time.now()})
-			name = e.content("name") or mochi.app.label("notifications.mention.author_unknown")
-			excerpt = (e.content("content") or "")[:80]
-			notify_watchers(object_id, crm_id, local_id, user, mochi.app.label("notifications.body.commented", name=name, excerpt=excerpt))
+				row_merge("watchers", ["object", "user"], {"object": object_id, "user": local_id, "created": number(e.content("created")) or mochi.time.now()})
+			notify_watchers(object_id, crm_id, local_id, user, comment_body(text(e.content("name")), text(e.content("content"))), "comment:" + comment_id)
 
 # Comment updated
 # The object a comment belongs to, so a comment push can name it - the
@@ -7940,8 +9041,8 @@ def event_link_create(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	source = e.content("source") or ""
-	target = e.content("target") or ""
+	source = text(e.content("source"))
+	target = text(e.content("target"))
 	# Skip when either endpoint isn't local yet — links FKs would abort.
 	if not source or not target:
 		return
@@ -7949,7 +9050,7 @@ def event_link_create(e):
 		not mochi.db.exists("select 1 from objects where id=? and crm=?", target, crm_id):
 		request_resync(crm_id)
 		return
-	row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": source, "target": target, "linktype": link_type(e.content("linktype")), "created": e.content("created") or mochi.time.now()})
+	row_merge("links", ["source", "target", "linktype"], {"crm": crm_id, "source": source, "target": target, "linktype": link_type(e.content("linktype")), "created": number(e.content("created")) or mochi.time.now()})
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "link/create", "crm": crm_id})
@@ -7959,7 +9060,7 @@ def event_link_create(e):
 		local_id = e.header("to")
 		source = e.content("source")
 		if source and local_id:
-			notify_watchers(source, crm_id, local_id, user, mochi.app.label("notifications.body.link_added"))
+			notify_watchers(source, crm_id, local_id, user, mochi.app.label("notifications.body.link_added"), link_change("link", target, link_type(e.content("linktype")), number(e.content("created"))))
 
 # Link deleted
 def event_link_delete(e):
@@ -7976,24 +9077,31 @@ def event_view_create(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	view_id = e.content("id")
-	if not view_id:
+	# Each field reduced to the type its column holds (view_row), so a value of
+	# another type skips it rather than aborting the handler.
+	row = view_row(crm_id, {key: e.content(key) for key in ["id", "name", "viewtype", "filter", "columns", "rows", "sort", "direction", "rank", "border", "show"]})
+	if not row:
 		return
-	row_merge("views", ["crm", "id"], {"id": view_id, "crm": crm_id, "name": e.content("name") or "", "viewtype": e.content("viewtype") or "board", "filter": e.content("filter") or "", "columns": e.content("columns") or "", "rows": e.content("rows") or "", "sort": e.content("sort") or "", "direction": e.content("direction") or "asc", "rank": e.content("rank") or 0, "border": e.content("border") or ""})
+	view_id = row["id"]
+	row_merge("views", ["crm", "id"], row)
 	# Sync view fields
-	fields_csv = e.content("fields") or ""
-	if fields_csv:
-		rank = 0
-		for field_id in fields_csv.split(","):
-			if field_id:
-				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field_id, "rank": rank})
-				rank += 1
-	# Sync view classes
-	classes_csv = e.content("classes") or ""
-	if classes_csv:
-		for class_id in classes_csv.split(","):
-			if class_id:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id})
+	rank = 0
+	for field_id in text(e.content("fields")).split(","):
+		if field_id:
+			row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field_id, "rank": rank})
+			rank += 1
+	# Sync view classes, each a class the copy holds: view_classes carries a
+	# foreign key to it, and a class not held yet comes with a pull.
+	missing = False
+	for class_id in text(e.content("classes")).split(","):
+		if not class_id:
+			continue
+		if not schema_class(crm_id, class_id):
+			missing = True
+			continue
+		row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id})
+	if missing:
+		request_resync(crm_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "view/create", "crm": crm_id, "id": view_id})
@@ -8030,8 +9138,12 @@ def event_view_update(e):
 	border = e.content("border")
 	if border != None:
 		row_set("views", "id=? and crm=?", [view_id, crm_id], {"border": border})
-	# Sync view fields if provided
-	fields_csv = e.content("fields")
+	show = e.content("show")
+	if show != None:
+		row_set("views", "id=? and crm=?", [view_id, crm_id], {"show": view_show(show) or ""})
+	# Sync view fields if provided: comma-joined text, so a value of another
+	# type is left as it was rather than split.
+	fields_csv = text(e.content("fields"), None)
 	if fields_csv != None:
 		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
 		rank = 0
@@ -8039,13 +9151,21 @@ def event_view_update(e):
 			if field_id:
 				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field_id, "rank": rank})
 				rank += 1
-	# Sync view classes if provided
-	classes_csv = e.content("classes")
+	# Sync view classes if provided, each a class the copy holds; a class not
+	# held yet comes with a pull.
+	classes_csv = text(e.content("classes"), None)
 	if classes_csv != None:
 		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
+		missing = False
 		for class_id in classes_csv.split(","):
-			if class_id:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id})
+			if not class_id:
+				continue
+			if not schema_class(crm_id, class_id):
+				missing = True
+				continue
+			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id})
+		if missing:
+			request_resync(crm_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "view/update", "crm": crm_id, "id": view_id})
@@ -8058,9 +9178,9 @@ def event_view_delete(e):
 	view_id = e.content("id")
 	if not view_id:
 		return
-	row_remove("views", "id=? and crm=?", [view_id, crm_id])
-	row_remove("view_fields", "view=? and crm=?", [view_id, crm_id])
-	row_remove("view_classes", "view=? and crm=?", [view_id, crm_id])
+	if type(view_id) != "string":
+		return
+	view_remove(crm_id, view_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "view/delete", "crm": crm_id, "id": view_id})
@@ -8070,13 +9190,13 @@ def event_class_create(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	class_id = e.content("id")
-	if not class_id:
+	row = class_row(crm_id, {key: e.content(key) for key in ["id", "name", "rank", "title"]})
+	if not row:
 		return
-	row_merge("classes", ["crm", "id"], {"id": class_id, "crm": crm_id, "name": e.content("name") or "", "rank": e.content("rank") or 0, "title": e.content("title") or ""})
+	row_merge("classes", ["crm", "id"], row)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
-		mochi.websocket.write(fp, {"type": "class/create", "crm": crm_id, "id": e.content("id")})
+		mochi.websocket.write(fp, {"type": "class/create", "crm": crm_id, "id": row["id"]})
 
 # Type updated
 def event_class_update(e):
@@ -8120,15 +9240,34 @@ def event_hierarchy_set(e):
 	if not crm_id:
 		return
 	class_id = e.content("class")
-	parents = e.content("parents")
 	if not class_id:
+		return
+	# The rules hang off a class the copy holds (their foreign key); one not
+	# held yet comes with a pull.
+	if not schema_class(crm_id, class_id):
+		request_resync(crm_id)
+		return
+	# The parents a list; anything else is the wrong shape, and the class keeps
+	# its rules until a resync rather than losing them all.
+	parents = e.content("parents")
+	if parents != None and type(parents) not in ("list", "tuple"):
+		request_resync(crm_id)
 		return
 	# Clear existing hierarchy for this class
 	row_remove("hierarchy", "crm=? and class=?", [crm_id, class_id])
-	# Insert new parents
-	if parents:
-		for parent in parents:
-			row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": class_id, "parent": parent})
+	# Insert new parents: the top level (""), or a class the copy holds, as the
+	# owner stores them. A parent class the copy does not hold yet comes with a
+	# pull.
+	missing = False
+	for parent in sequence(parents):
+		if type(parent) != "string":
+			continue
+		if parent and not schema_class(crm_id, parent):
+			missing = True
+			continue
+		row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": class_id, "parent": parent})
+	if missing:
+		request_resync(crm_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "hierarchy/set", "crm": crm_id, "class": class_id})
@@ -8138,10 +9277,20 @@ def event_field_create(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	row_merge("fields", ["crm", "class", "id"], {"crm": crm_id, "class": e.content("class") or "", "id": e.content("id") or "", "name": e.content("name") or "", "fieldtype": e.content("fieldtype") or "text", "flags": e.content("flags") or "", "multi": e.content("multi") or 0, "rank": e.content("rank") or 0, "card": e.content("card") or 1, "position": e.content("position") or "", "rows": e.content("rows") or 1})
+	# The field's class must be held (the row's foreign key); one not held yet
+	# comes with a pull. A field created as a user field keeps only values that
+	# are entity ids (field_merge).
+	class_id = text(e.content("class"))
+	row = field_row(crm_id, class_id, {key: e.content(key) for key in FIELD_COLUMNS if key != "class"})
+	if not row:
+		return
+	if not schema_class(crm_id, class_id):
+		request_resync(crm_id)
+		return
+	field_merge(row)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
-		mochi.websocket.write(fp, {"type": "field/create", "crm": crm_id, "class": e.content("class"), "id": e.content("id")})
+		mochi.websocket.write(fp, {"type": "field/create", "crm": crm_id, "class": class_id, "id": row["id"]})
 
 # Field updated
 def event_field_update(e):
@@ -8150,12 +9299,16 @@ def event_field_update(e):
 		return
 	class_id = e.content("class")
 	field_id = e.content("id")
-	if not class_id or not field_id:
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
 		return
-	# Handle field ID rename
+	# Handle field ID rename: from a field the copy holds, to an id it does
+	# not, as the owner's own rename requires; anything else would fail the
+	# rename's key part-way or merge two fields.
 	previous = e.content("previous")
-	if previous != None:
-		rename_field_id(crm_id, class_id, previous, field_id)
+	if type(previous) == "string" and not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id):
+		handle = mochi.db.transaction()
+		field_rename(crm_id, class_id, previous, field_id, handle)
+		handle.commit()
 	# The rename has already happened, so attribute changes address the new id.
 	current_id = field_id
 	name = e.content("name")
@@ -8211,9 +9364,11 @@ def event_field_delete(e):
 		return
 	class_id = e.content("class")
 	field_id = e.content("id")
-	if not class_id or not field_id:
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
 		return
-	field_remove(crm_id, class_id, field_id)
+	handle = mochi.db.transaction()
+	field_remove(crm_id, class_id, field_id, handle)
+	handle.commit()
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "field/delete", "crm": crm_id, "class": class_id, "id": field_id})
@@ -8223,14 +9378,12 @@ def event_view_reorder(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	order = e.content("order")
-	# Sequences arrive from the P2P decode as a tuple, not a list - checking
-	# for "list" alone silently dropped every real event.
-	if type(order) not in ["list", "tuple"]:
+	# A list of ids: anything else reorders nothing (sequence), and an entry
+	# that is not an id is one row_set refuses.
+	order = sequence(e.content("order"))
+	if not order:
 		return
 	for i, view_id in enumerate(order):
-		if type(view_id) != "string" or not view_id:
-			continue
 		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rank": i})
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
@@ -8241,7 +9394,9 @@ def event_field_reorder(e):
 	if not crm_id:
 		return
 	class_id = e.content("class")
-	order = e.content("order")
+	# A list of ids: anything else reorders nothing (sequence), and an entry
+	# that is not an id is one row_set refuses.
+	order = sequence(e.content("order"))
 	if not class_id or not order:
 		return
 	for i, field_id in enumerate(order):
@@ -8255,7 +9410,15 @@ def event_option_create(e):
 	crm_id = verify_subscription(e)
 	if not crm_id:
 		return
-	row_merge("options", ["crm", "class", "field", "id"], {"crm": crm_id, "class": e.content("class") or "", "field": e.content("field") or "", "id": e.content("id") or "", "name": e.content("name") or "", "colour": e.content("colour") or "#94a3b8", "icon": e.content("icon") or "", "rank": e.content("rank") or 0})
+	# The option's field must be held (the row's foreign key); one not held
+	# yet comes with a pull.
+	row = option_row(crm_id, text(e.content("class")), text(e.content("field")), {key: e.content(key) for key in ["id", "name", "colour", "icon", "rank"]})
+	if not row:
+		return
+	if not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, row["class"], row["field"]):
+		request_resync(crm_id)
+		return
+	row_merge("options", ["crm", "class", "field", "id"], row)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
 		mochi.websocket.write(fp, {"type": "option/create", "crm": crm_id})
@@ -8305,7 +9468,7 @@ def event_option_reorder(e):
 		return
 	class_id = e.content("class")
 	field_id = e.content("field")
-	order = e.content("order")
+	order = sequence(e.content("order"))
 	if not class_id or not field_id or not order:
 		return
 	for i, option_id in enumerate(order):
@@ -8321,9 +9484,9 @@ def event_option_reorder(e):
 
 # Required access level for each forwarded action
 REQUEST_LEVELS = {
-	"comment/create": "comment", "comment/update": "comment", "comment/delete": "comment",
+	"comment/update": "comment", "comment/delete": "comment",
 	"object/create": "write", "object/update": "write", "object/delete": "write",
-	"object/move": "write", "values/set": "write", "value/set": "write",
+	"object/move": "write", "value/set": "write",
 	"link/create": "write", "link/delete": "write",
 	"attachment/delete": "write", "attachment/copy": "write",
 	"class/create": "design", "class/update": "design", "class/delete": "design",
@@ -8352,11 +9515,8 @@ def event_request(e):
 		return
 	# Authorship and ownership are governed by the authenticated P2P sender, not
 	# a content-supplied id: a content "_user" is spoofable and would let a peer
-	# post as, or edit/delete the comments of, another user.
+	# edit or delete the comments of another user.
 	user_id = requester
-	user_name = e.content("name") or ""
-	if type(user_name) != "string" or not mochi.text.valid(user_name, "display"):
-		user_name = ""
 
 	crm_id = params.get("crm")
 	if type(crm_id) != "string" or not crm_id:
@@ -8377,10 +9537,9 @@ def event_request(e):
 		e.stream.write({"error": "errors.access_denied", "code": 403})
 		return
 
-	# Dispatch to handler
-	if action == "comment/create":
-		result = do_comment_create(crm_id, crm, params, user_id, user_name)
-	elif action == "comment/update":
+	# Dispatch to handler. A member's new comment arrives as comment/submit
+	# (event_comment_submit), not here.
+	if action == "comment/update":
 		result = do_comment_update(crm_id, crm, params, user_id)
 	elif action == "comment/delete":
 		result = do_comment_delete(crm_id, crm, params, user_id)
@@ -8392,8 +9551,6 @@ def event_request(e):
 		result = do_object_delete(crm_id, crm, params, user_id)
 	elif action == "object/move":
 		result = do_object_move(crm_id, crm, params, user_id)
-	elif action == "values/set":
-		result = do_values_set(crm_id, crm, params, user_id)
 	elif action == "value/set":
 		result = do_value_set(crm_id, crm, params, user_id)
 	elif action == "link/create":
@@ -8439,7 +9596,32 @@ def event_request(e):
 	else:
 		result = {"error": "errors.not_implemented", "code": 501}
 
-	e.stream.write(result)
+	e.stream.write(answer_apply(result, answer_altered(action)))
+
+# answer_altered(action) -> how a test has the owner's answer to a forwarded
+# action differ from its true one, as a hostile or broken owner's, or one from
+# before answers named what they wrote, may: the fault point "fail/answer", a
+# JSON object keyed by action, each a change answer_apply makes. {} where none
+# is set.
+def answer_altered(action):
+	change = development_json("fail/answer").get(action) if type(action) == "string" else None
+	return change if type(change) == "dict" else {}
+
+# answer_apply(answer, change) -> answer as change has it: the keys in "omit"
+# left out, as an owner from before answers named what they wrote; those in
+# "set" given; and the rows in "add" appended to the list of each key.
+def answer_apply(answer, change):
+	if not change or type(answer) != "dict":
+		return answer
+	answer = dict(answer)
+	for key in sequence(change.get("omit")):
+		answer.pop(key, None)
+	if type(change.get("set")) == "dict":
+		answer.update(change["set"])
+	if type(change.get("add")) == "dict":
+		for key, rows in change["add"].items():
+			answer[key] = list(sequence(answer.get(key))) + list(sequence(rows))
+	return answer
 
 # Check a user's access level for a crm
 # Check a user's access level for a CRM. The checked identity is the
@@ -8458,52 +9640,6 @@ def event_access_check(e):
 # ============================================================================
 
 # Comment helpers
-def do_comment_create(crm_id, crm, params, user_id, user_name):
-	object_id = params.get("object")
-	content = params.get("content")
-	parent = params.get("parent", "")
-	row = mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		return {"error": "errors.object_not_found", "code": 404}
-	if not content or not content.strip():
-		return {"error": "errors.content_is_required", "code": 400}
-	if check_length(content, 50000):
-		return {"error": "errors.content_too_long", "code": 400}
-	if check_length(user_name, 255):
-		return {"error": "errors.name_too_long", "code": 400}
-	# Same binding the HTTP owner path applies: a parent on another object's
-	# thread is stored, broadcast, and rendered nowhere.
-	if parent and not mochi.db.exists("select 1 from comments where id=? and object=?", parent, object_id):
-		return {"error": "errors.comment_not_found", "code": 404}
-	# Minted here and returned, never the caller's: a chosen id could name an
-	# object's or another comment's row, and everything keyed on it.
-	comment_id = mochi.uid()
-	now = mochi.time.now()
-	row_merge("comments", ["id"], {"id": comment_id, "object": object_id, "parent": parent, "author": user_id, "name": user_name, "content": content.strip(), "created": now, "edited": 0})
-	row_set("objects", "id=?", [object_id], {"updated": now})
-	log_activity(object_id, user_id, "commented")
-	# Auto-watch commenter on owner's server
-	row_merge("watchers", ["object", "user"], {"object": object_id, "user": user_id, "created": now})
-	# Include attachments in broadcast
-	comment_attachments = attachment_list(comment_id, crm_id, "comment") or []
-	comment_event = {
-		"crm": crm_id, "object": object_id, "id": comment_id,
-		"parent": parent, "author": user_id, "name": user_name,
-		"content": content.strip(), "created": now, "user": user_id
-	}
-	if comment_attachments:
-		comment_event["attachments"] = comment_attachments
-	broadcast_event(crm_id, "comment/create", comment_event)
-	# Notify owner if watching
-	owner_id = get_owner_identity(crm_id)
-	excerpt = (content.strip())[:80]
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.commented", name=user_name, excerpt=excerpt))
-	# Mentions fire here, where the owner-side and P2P comment paths converge, so a
-	# subscriber's mention notifies too.
-	notify_mentions(object_id, crm_id, content, user_id, user_name)
-	return {"id": comment_id, "author": user_id, "name": user_name,
-			"content": content.strip(), "created": now}
-
 def do_comment_update(crm_id, crm, params, user_id):
 	object_id = params.get("object")
 	comment_id = params.get("comment")
@@ -8519,7 +9655,7 @@ def do_comment_update(crm_id, crm, params, user_id):
 		return {"error": "errors.comment_not_found", "code": 404}
 	if comment["author"] != user_id:
 		return {"error": "errors.cannot_edit_others_comment", "code": 403}
-	if not content or not content.strip():
+	if type(content) != "string" or not content.strip():
 		return {"error": "errors.content_is_required", "code": 400}
 	if check_length(content, 50000):
 		return {"error": "errors.content_too_long", "code": 400}
@@ -8560,51 +9696,64 @@ def do_object_create(crm_id, crm, params, user_id):
 	if not class_row:
 		return {"error": "errors.invalid_class", "code": 400}
 	parent = params.get("parent", "")
-	title = params.get("title", "")
+	title = params.get("title") or ""
+	if type(title) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if check_length(title, 500):
 		return {"error": "errors.title_too_long", "code": 400}
 	submitted, problem = create_values(params.get("values"))
 	if problem:
 		return {"error": problem, "code": 400}
 
-	# Check hierarchy rules
-	parent_class = ""
-	if parent:
-		parent_row = mochi.db.row("select class from objects where id=? and crm=?", parent, crm_id)
-		if not parent_row:
-			return {"error": "errors.parent_object_not_found", "code": 404}
-		parent_class = parent_row["class"]
-	allowed = mochi.db.exists("select 1 from hierarchy where crm=? and class=? and parent=?", crm_id, obj_class, parent_class)
-	if not allowed:
-		return {"error": "errors.hierarchy_disallowed", "code": 400}
-
 	kept, invalid = create_values_check(crm_id, obj_class, submitted)
 	if invalid:
 		return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
 
+	# The title is a value of the class's title field, so it meets that
+	# field's type and constraints as any value written to it does.
 	title_field_row = mochi.db.row("select title from classes where crm=? and id=?", crm_id, obj_class)
 	title_field = title_field_row["title"] if title_field_row else ""
-	initial_rank = rank_after_all(crm_id, None)
+	if title and title_field:
+		invalid = validate_field_value(crm_id, obj_class, title_field, title)
+		if invalid:
+			return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
 	object_id = mochi.uid()
 	now = mochi.time.now()
-	row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": obj_class, "parent": parent, "rank": initial_rank, "created": now, "updated": now})
+	# The key is read and the row written under one lock, so a move or another
+	# create beside this one cannot mint the same key. The hierarchy is judged
+	# under the same lock, on the parent's class as it stands, so a class change
+	# or a reparent of the parent committing first cannot leave the object under
+	# a parent its class may not have. Fault point "hold/create": the seconds a
+	# create waits before it takes the lock, so a flow changes the parent
+	# meanwhile.
+	development_hold("hold/create")
+	handle = rank_transaction(object_id)
+	problem = hierarchy_check(crm_id, obj_class, parent, handle)
+	if problem:
+		handle.rollback()
+		return {"error": "errors.hierarchy_disallowed" if problem[1] == 400 else problem[0], "code": problem[1]}
+	initial_rank = rank_after_all(crm_id, None, handle)
+	# Its first version, with its values in the same transaction: the create is
+	# the object's first change (version_take).
+	row_merge("objects", ["id"], {"id": object_id, "crm": crm_id, "class": obj_class, "parent": parent, "rank": initial_rank, "created": now, "updated": now, "version": 1}, handle)
 	values = {}
 	for field, value in kept.items():
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value})
+		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": value}, handle)
 		values[field] = value
 	if title and title_field:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": title_field, "value": title})
+		row_merge("values", ["object", "field"], {"object": object_id, "field": title_field, "value": title}, handle)
 		values[title_field] = title
+	# Before the commit, as each later change of the object is (events_commit).
+	events_commit(crm_id, [{"event": "object/create", "data": {
+		"crm": crm_id, "id": object_id, "class": obj_class,
+		"parent": parent, "rank": initial_rank, "values": values,
+		"created": now, "updated": now, "user": user_id, "version": 1,
+	}}], handle)
 	row_merge("watchers", ["object", "user"], {"object": object_id, "user": user_id, "created": now})
 	# Auto-watch assigned users, as a value set does
 	for f in mochi.db.rows("select id from fields where crm=? and class=? and fieldtype='user'", crm_id, obj_class) or []:
 		if values.get(f["id"]):
 			row_merge("watchers", ["object", "user"], {"object": object_id, "user": values[f["id"]], "created": now})
-	broadcast_event(crm_id, "object/create", {
-		"crm": crm_id, "id": object_id, "class": obj_class,
-		"parent": parent, "rank": initial_rank, "values": values,
-		"created": now, "updated": now, "user": user_id
-	})
 	# After the broadcast: a subscriber sent the activity first holds no object
 	# for it yet, and pulls the whole schema again to find one.
 	log_activity(object_id, user_id, "created")
@@ -8613,10 +9762,10 @@ def do_object_create(crm_id, crm, params, user_id):
 	if owner_id and owner_id != user_id:
 		obj = mochi.db.row("select class from objects where id=?", object_id)
 		display = get_object_display(crm, obj, object_id)
-		fp = mochi.entity.fingerprint(crm_id)
-		url = "/crm/" + fp + "/" + object_id if fp else "/crm"
-		notify("update/created", crm_id, display, mochi.app.label("notifications.body.created"), url, event_id="update/created:" + object_id)
-	return {"id": object_id, "rank": initial_rank, "created": now, "updated": now, "values": values}
+		notify("update/created", object_id, display, mochi.app.label("notifications.body.created"), object_url(crm_id, object_id), "update/created:" + object_id, crm["name"])
+	# A member assigning the owner on create tells them, as a value set does.
+	values_assigned(crm_id, object_id, owner_id, user_id, values, "version:1")
+	return {"id": object_id, "rank": initial_rank, "created": now, "updated": now, "values": values, "version": 1}
 
 def do_object_update(crm_id, crm, params, user_id):
 	object_id = params.get("object")
@@ -8625,33 +9774,23 @@ def do_object_update(crm_id, crm, params, user_id):
 	row = mochi.db.row("select * from objects where id=? and crm=?", object_id, crm_id)
 	if not row:
 		return {"error": "errors.object_not_found", "code": 404}
-	now = mochi.time.now()
 	new_class = params.get("class")
+	if new_class and type(new_class) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if new_class and new_class != row["class"] and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, new_class):
 		return {"error": "errors.class_not_found", "code": 404}
 	parent = params.get("parent")
-	changes = []
-	if parent != None:
-		if type(parent) != "string":
-			return {"error": "errors.invalid_value", "code": 400}
-		problem = object_reparent(crm_id, row, parent, user_id, now, changes)
-		if problem:
-			return {"error": problem[0], "code": problem[1]}
-	if new_class and new_class != row["class"]:
-		row_set("objects", "id=?", [object_id], {"class": new_class, "updated": now})
-		log_activity(object_id, user_id, "updated", "class", row["class"], new_class)
-	row_set("objects", "id=?", [object_id], {"updated": now})
-	broadcast_event(crm_id, "object/update", {
-		"crm": crm_id, "id": object_id,
-		"parent": parent if parent != None else row["parent"],
-		"class": new_class if new_class and new_class != row["class"] else row["class"],
-		"user": user_id
-	})
-	values_broadcast(crm_id, changes, user_id)
+	if parent != None and type(parent) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
+	answer = object_update(crm_id, row, parent, new_class, user_id)
+	if answer.get("error"):
+		return answer
 	# Notify owner if watching
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
-	return {"success": True}
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"), occurrence(answer.get("version")))
+	# What it wrote, with its time, which the subscriber that forwarded it
+	# stamps its copy with, as a move's answer carries.
+	return answer
 
 def do_object_delete(crm_id, crm, params, user_id):
 	object_id = params.get("object")
@@ -8662,7 +9801,7 @@ def do_object_delete(crm_id, crm, params, user_id):
 		return {"error": "errors.object_not_found", "code": 404}
 	# Notify owner before cascade (watchers get deleted in cascade)
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.deleted"))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.deleted"), "deleted")
 	delete_object_cascade(crm_id, object_id, user_id)
 	return {"success": True}
 
@@ -8670,28 +9809,25 @@ def do_object_move(crm_id, crm, params, user_id):
 	object_id = params.get("object")
 	if not object_id:
 		return {"error": "errors.object_id_required", "code": 400}
-	row = mochi.db.row("select id, class, rank, parent from objects where id=? and crm=?", object_id, crm_id)
+	row = mochi.db.row("select id, class, parent from objects where id=? and crm=?", object_id, crm_id)
 	if not row:
 		return {"error": "errors.object_not_found", "code": 404}
-	if params.get("promote", "") == "true" and not promotable(crm_id, object_id, row["class"]):
-		return {"error": "errors.parent_hierarchy_disallowed", "code": 400}
-	old_rank = row["rank"]
-	obj_class = row["class"]
 	field = params.get("field", "")
 	if type(field) != "string":
 		return {"error": "errors.invalid_value", "code": 400}
 	value = params.get("value")
 	if value != None and type(value) != "string":
 		return {"error": "errors.invalid_value", "code": 400}
-	# Same as the HTTP twin: every value is checked before anything changes.
+	clear = params.get("clear", "") == "true"
+	# Same as the HTTP twin: every value is checked, under the move's lock,
+	# before anything changes (object_move).
 	row_field, row_value = row_input(params.get("row"))
-	invalid = move_check(crm_id, obj_class, field, value, row_field, row_value)
-	if invalid:
-		return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
 	new_rank = params.get("rank")
 	# Reachable over P2P from any subscriber with write access: int() on a
 	# non-integer would abort the owner-side handler, so answer a clean 400.
 	if new_rank != None and not mochi.text.valid(str(new_rank), "integer"):
+		return {"error": "errors.invalid_value", "code": 400}
+	if params.get("scope") != None and type(params.get("scope")) != "string":
 		return {"error": "errors.invalid_value", "code": 400}
 	# The HTTP twin's parent and place among its children in one move.
 	parent = params.get("parent")
@@ -8699,93 +9835,20 @@ def do_object_move(crm_id, crm, params, user_id):
 		return {"error": "errors.invalid_value", "code": 400}
 	if parent != None and params.get("promote", "") == "true":
 		return {"error": "errors.invalid_value", "code": 400}
-	parent_changed = False
-	changes = []
-	if parent != None:
-		problem = object_reparent(crm_id, row, parent, user_id, mochi.time.now(), changes)
-		if problem:
-			return {"error": problem[0], "code": problem[1]}
-		parent_changed = parent != row["parent"]
-	old_value_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field)
-	old_value = old_value_row["value"] if old_value_row else ""
-	target_value = value if value else old_value
-	value_changed = old_value != target_value
-	if value_changed:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field, "value": target_value})
-		log_activity(object_id, user_id, "updated", field, old_value, target_value)
-	scope_parent = params.get("scope", None)
-	if scope_parent == None:
-		scope_parent = parent
-	if new_rank != None:
-		# Fractional key between the neighbours at the drop slot (#53): one write,
-		# converges under multi-master — no whole-scope renumber.
-		new_key = rank_move_key(crm_id, object_id, field, target_value, scope_parent, int(new_rank))
-		row_set("objects", "id=?", [object_id], {"rank": new_key})
-	elif value_changed:
-		# Moving to a new column without a specific rank — append to its end.
-		# Anchor on the crm-wide max for a globally-unique key (see rank_after_all);
-		# crm-max >= the column's last, so it still lands last.
-		new_key = rank_after_all(crm_id, object_id)
-		row_set("objects", "id=?", [object_id], {"rank": new_key})
-	row_changed = False
-	if row_field:
-		old_row_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, row_field)
-		old_row_value = old_row_row["value"] if old_row_row else ""
-		if old_row_value != row_value:
-			row_merge("values", ["object", "field"], {"object": object_id, "field": row_field, "value": row_value})
-			log_activity(object_id, user_id, "updated", row_field, old_row_value, row_value)
-			row_changed = True
-
-	# Handle promote (clear parent)
-	promote = params.get("promote", "") == "true"
-	if promote:
-		old_parent_row = mochi.db.row("select parent from objects where id=?", object_id)
-		old_parent = old_parent_row["parent"] if old_parent_row else ""
-		if old_parent:
-			row_set("objects", "id=?", [object_id], {"parent": '', "updated": mochi.time.now()})
-			log_activity(object_id, user_id, "moved", "parent", old_parent, "")
-			parent = ""
-			parent_changed = True
-
-	now = mochi.time.now()
-	row_set("objects", "id=?", [object_id], {"updated": now})
-
-	# Subscribers learn a new parent the way object/update tells them of one.
-	if parent_changed:
-		broadcast_event(crm_id, "object/update", {
-			"crm": crm_id, "id": object_id, "parent": parent,
-			"class": row["class"], "user": user_id, "updated": now,
-		})
-	# Cascade status/row changes to the descendants that take them
-	updated_values = {}
-	if value_changed:
-		updated_values[field] = target_value
-	if row_changed:
-		updated_values[row_field] = row_value
-	if updated_values:
-		values_cascade(crm_id, get_all_descendants(object_id), updated_values, mochi.time.now(), changes)
-	values_broadcast(crm_id, changes, user_id)
-	if updated_values:
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id,
-			"values": updated_values, "user": user_id
-		})
-		# Notify owner if watching
-		owner_id = get_owner_identity(crm_id)
-		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
-
-	# Only the moved object's fractional key changed (#53) — broadcast just that
-	# one row; event_object_ranks applies each entry by id.
-	if new_rank != None:
-		moved = mochi.db.row("select rank from objects where id=? and crm=?", object_id, crm_id)
-		if moved:
-			broadcast_event(crm_id, "object/ranks", {
-				"crm": crm_id,
-				"ranks": [{"id": object_id, "rank": moved["rank"]}],
-				"user": user_id,
-			})
-
-	return {"success": True}
+	# The subscriber that asked for the move writes what the answer names, and
+	# the owner is told when watching.
+	answer = object_move(crm_id, row, {
+		"field": field, "value": value, "clear": clear, "lane": row_field, "row": row_value,
+		"parent": parent, "promote": params.get("promote", "") == "true", "scope": params.get("scope"),
+		"after": params.get("after"), "before": params.get("before"), "rank": new_rank,
+	}, user_id, True)
+	# Core decodes at most 10,000 elements in one array of a stream, so the
+	# answer carries the moved object's key first and at most RANK_CHUNK in
+	# all; the broadcasts, in chunks, bring the rest of a large spread, and the
+	# clients reload on the object/ranks each lands as.
+	if answer.get("ranks"):
+		answer["ranks"] = ([r for r in answer["ranks"] if r["id"] == object_id] + [r for r in answer["ranks"] if r["id"] != object_id])[:development("ranks/chunk", RANK_CHUNK)]
+	return answer
 
 # Validate a YYYY-MM-DD calendar date.
 def is_iso_date(value):
@@ -8804,36 +9867,39 @@ def is_iso_date(value):
 # value_refused(crm_id, object_id, field, value) -> whether a value a peer sent
 # for a field of an object cannot be one. A user field holds an entity id or
 # nothing: clients build the person's avatar address from it, and fetch it with
-# the session, so a path there would name another action.
-def value_refused(crm_id, object_id, field, value):
+# the session, so a path there would name another action. Within a transaction
+# (handle) the read goes through it.
+def value_refused(crm_id, object_id, field, value, handle=None):
 	if value == None or str(value) == "":
 		return False
-	row = mochi.db.row("select f.fieldtype as fieldtype from objects o join fields f on f.crm=o.crm and f.class=o.class and f.id=? where o.id=? and o.crm=?", field, object_id, crm_id)
+	row = (handle or mochi.db).row("select f.fieldtype as fieldtype from objects o join fields f on f.crm=o.crm and f.class=o.class and f.id=? where o.id=? and o.crm=?", field, object_id, crm_id)
 	return row != None and row["fieldtype"] == "user" and not mochi.text.valid(str(value), "entity")
 
 # First violation of a field's type and constraints as {"key", "args"}, or None.
 # Empty values always pass ("required" is checked elsewhere); the regex
-# `pattern` constraint is not enforced - Starlark has no regex API.
-def validate_field_value(crm_id, class_id, field_id, value):
+# `pattern` constraint is not enforced - Starlark has no regex API. Reads go
+# through handle, within a transaction.
+def validate_field_value(crm_id, class_id, field_id, value, handle=None):
+	database = handle or mochi.db
 	value = "" if value == None else str(value)
 	if value == "":
 		return None
-	field = mochi.db.row("select fieldtype, min, max, minlength, maxlength from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
+	field = database.row("select fieldtype, min, max, minlength, maxlength from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
 	if not field:
 		return None
 	ftype = field["fieldtype"]
 
 	if ftype == "enumerated":
-		if not mochi.db.exists("select 1 from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, value):
+		if not database.exists("select 1 from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, value):
 			return {"key": "errors.invalid_option"}
 
 	elif ftype == "number":
-		if not mochi.text.valid(value, "numeric"):
+		if not numeral(value):
 			return {"key": "errors.value_not_a_number"}
 		number = float(value)
-		if field["min"] != "" and mochi.text.valid(field["min"], "numeric") and number < float(field["min"]):
+		if numeral(field["min"]) and number < float(field["min"]):
 			return {"key": "errors.value_below_minimum", "args": {"minimum": field["min"]}}
-		if field["max"] != "" and mochi.text.valid(field["max"], "numeric") and number > float(field["max"]):
+		if numeral(field["max"]) and number > float(field["max"]):
 			return {"key": "errors.value_above_maximum", "args": {"maximum": field["max"]}}
 
 	elif ftype == "date":
@@ -8846,7 +9912,8 @@ def validate_field_value(crm_id, class_id, field_id, value):
 			return {"key": "errors.value_above_maximum", "args": {"maximum": field["max"]}}
 
 	elif ftype == "text":
-		length = len(value)
+		# A text field's lengths are stated to users in characters.
+		length = text_length(value)
 		if field["minlength"] and length < field["minlength"]:
 			return {"key": "errors.minimum_length", "args": {"minimum": field["minlength"]}}
 		if field["maxlength"] and length > field["maxlength"]:
@@ -8865,6 +9932,14 @@ def validate_field_value(crm_id, class_id, field_id, value):
 			return {"key": "errors.invalid_value"}
 
 	return None
+
+# numeral(value) -> whether value is a decimal number float() takes: the numeric
+# form with at most 300 digits before the point. float() raises on one past the
+# largest double, about 309 digits, which would end the handler.
+def numeral(value):
+	if type(value) != "string" or not mochi.text.valid(value, "numeric"):
+		return False
+	return len(value.lstrip("-").split(".")[0]) <= 300
 
 # Whether value is a checklist as clients write one: a JSON list of objects,
 # each with a non-empty string id, a string text and a bool done. Lists stored
@@ -8903,7 +9978,7 @@ def create_values(raw):
 # written, so a refusal creates nothing.
 def create_values_check(crm_id, class_id, values):
 	for value in values.values():
-		if len(value) > 50000:
+		if check_length(value, 50000):
 			return None, {"key": "errors.value_too_long"}
 	fields = {}
 	for f in mochi.db.rows("select id from fields where crm=? and class=?", crm_id, class_id) or []:
@@ -8918,85 +9993,36 @@ def create_values_check(crm_id, class_id, values):
 		kept[field] = value
 	return kept, None
 
-# move_check(crm_id, class_id, field, value, row_field, row_value) -> the first
-# value a move may not write as {"key", "args"}, or None. A value is the column
-# of field the object moves into and a row value its lane of row_field; an empty
-# one keeps or clears it. Runs before the move changes anything, so a refused
-# move changes nothing.
-def move_check(crm_id, class_id, field, value, row_field, row_value):
+# move_check(crm_id, class_id, field, value, row_field, row_value, clear) -> the
+# first value a move may not write as {"key", "args"}, or None. A value is the
+# column of field the object moves into, which an empty one keeps and clear
+# empties, and a row value its lane of row_field, which an empty one clears.
+# Runs before the move changes anything, so a refused move changes nothing,
+# under the move's lock, its reads through handle.
+def move_check(crm_id, class_id, field, value, row_field, row_value, clear, handle):
 	for name in (field, row_field):
-		if len(name) > 100:
+		if check_length(name, STRUCTURAL_LENGTH):
 			return {"key": "errors.field_name_too_long"}
-		if name and not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, name):
+		if name and not handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, name):
 			return {"key": "errors.field_not_found"}
 	# A value names a column; with no field it would be stored under "" and
-	# shown nowhere.
-	if value and not field:
+	# shown nowhere. A clear empties the field, so it names one and no value to
+	# write.
+	if (value or clear) and not field:
 		return {"key": "errors.field_not_found"}
+	if clear and value:
+		return {"key": "errors.invalid_value"}
 	for name, written in ((field, value), (row_field, row_value)):
 		if not written:
 			continue
-		if len(written) > 50000:
+		if check_length(written, 50000):
 			return {"key": "errors.value_too_long"}
-		invalid = validate_field_value(crm_id, class_id, name, written)
+		invalid = validate_field_value(crm_id, class_id, name, written, handle)
 		if invalid:
 			return invalid
 	return None
 
 # Value helpers
-def do_values_set(crm_id, crm, params, user_id):
-	object_id = params.get("object")
-	if not object_id:
-		return {"error": "errors.object_id_required", "code": 400}
-	row = mochi.db.row("select id, class from objects where id=? and crm=?", object_id, crm_id)
-	if not row:
-		return {"error": "errors.object_not_found", "code": 404}
-	valid_fields = {}
-	field_types = {}
-	field_rows = mochi.db.rows("select id, name, fieldtype from fields where crm=? and class=?", crm_id, row["class"]) or []
-	for f in field_rows:
-		valid_fields[f["id"]] = f["name"]
-		field_types[f["id"]] = f["fieldtype"]
-	now = mochi.time.now()
-	changes = []
-	values = params.get("values", {})
-	for v in values.values():
-		if check_length(v, 50000):
-			return {"error": "errors.value_too_long", "code": 400}
-	for field_id in values:
-		if field_id not in valid_fields:
-			continue
-		new_value = values[field_id]
-		invalid = validate_field_value(crm_id, row["class"], field_id, new_value)
-		if invalid:
-			return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
-		old_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field_id)
-		old_value = old_row["value"] if old_row else ""
-		if str(new_value) != old_value:
-			row_merge("values", ["object", "field"], {"object": object_id, "field": field_id, "value": str(new_value)})
-			log_activity(object_id, user_id, "updated", field_id, old_value, str(new_value))
-			changes.append(field_id)
-	if changes:
-		row_set("objects", "id=?", [object_id], {"updated": now})
-		changed_values = {}
-		for fid in changes:
-			val = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, fid)
-			if val:
-				changed_values[fid] = val["value"]
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id, "values": changed_values, "user": user_id
-		})
-		# Notify owner if watching
-		owner_id = get_owner_identity(crm_id)
-		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
-		# Auto-watch assigned users
-		for fid in changes:
-			if field_types.get(fid) == "user":
-				assigned = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, fid)
-				if assigned and assigned["value"]:
-					row_merge("watchers", ["object", "user"], {"object": object_id, "user": assigned["value"], "created": now})
-	return {"success": True, "changed": changes}
-
 def do_value_set(crm_id, crm, params, user_id):
 	object_id = params.get("object")
 	field_id = params.get("field")
@@ -9010,38 +10036,35 @@ def do_value_set(crm_id, crm, params, user_id):
 	field_row = mochi.db.row("select id, fieldtype from fields where crm=? and class=? and id=?", crm_id, row["class"], field_id)
 	if not field_row:
 		return {"error": "errors.invalid_field_for_this_class", "code": 400}
-	new_value = params.get("value", "")
+	new_value = params.get("value") or ""
+	if type(new_value) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if check_length(new_value, 50000):
 		return {"error": "errors.value_too_long", "code": 400}
 	invalid = validate_field_value(crm_id, row["class"], field_id, new_value)
 	if invalid:
 		return {"error": invalid["key"], "args": invalid.get("args"), "code": 400}
-	old_row = mochi.db.row("select value from \"values\" where object=? and field=?", object_id, field_id)
-	old_value = old_row["value"] if old_row else ""
-	if str(new_value) != old_value:
-		row_merge("values", ["object", "field"], {"object": object_id, "field": field_id, "value": str(new_value)})
-		now = mochi.time.now()
-		row_set("objects", "id=?", [object_id], {"updated": now})
-		log_activity(object_id, user_id, "updated", field_id, old_value, str(new_value))
-		broadcast_event(crm_id, "values/update", {
-			"crm": crm_id, "id": object_id,
-			"values": {field_id: str(new_value)}, "user": user_id
-		})
-		# Notify owner if watching
-		owner_id = get_owner_identity(crm_id)
-		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.updated"))
-		# Auto-watch assigned user
-		if field_row["fieldtype"] == "user" and str(new_value):
-			row_merge("watchers", ["object", "user"], {"object": object_id, "user": str(new_value), "created": now})
-	return {"success": True}
+	written, version, now = values_write(crm_id, object_id, {field_id: new_value}, user_id)
+	values_notify(crm_id, object_id, user_id, written, version)
+	values_watch(object_id, written, {field_id: field_row["fieldtype"]}, now)
+	# What it wrote, with its time and the object's version, which the
+	# subscriber that forwarded it writes (values_answer).
+	answer = {"success": True, "values": written, "updated": now}
+	if version != None:
+		answer["version"] = version
+	return answer
 
 # Link helpers
 def do_link_create(crm_id, crm, params, user_id):
 	object_id = params.get("object")
 	target_id = params.get("target")
 	linktype = params.get("linktype")
-	if not object_id or not target_id or not linktype:
-		return {"error": "errors.object_target_and_linktype_are_required", "code": 400}
+	if not object_id:
+		return {"error": "errors.object_id_required", "code": 400}
+	if not target_id:
+		return {"error": "errors.target_object_is_required", "code": 400}
+	if not linktype:
+		return {"error": "errors.link_type_is_required", "code": 400}
 	if linktype not in ["blocks", "relates", "duplicates"]:
 		return {"error": "errors.invalid_link_type", "code": 400}
 	source_row = mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id)
@@ -9062,7 +10085,7 @@ def do_link_create(crm_id, crm, params, user_id):
 	})
 	# Notify owner if watching
 	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_added"))
+	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_added"), link_change("link", target_id, linktype, now))
 	return {"success": True}
 
 def do_link_delete(crm_id, crm, params, user_id):
@@ -9071,33 +10094,55 @@ def do_link_delete(crm_id, crm, params, user_id):
 	linktype = params.get("linktype")
 	if not object_id or not target_id or not linktype:
 		return {"error": "errors.object_target_and_linktype_are_required", "code": 400}
+	if linktype not in ["blocks", "relates", "duplicates"]:
+		return {"error": "errors.invalid_link_type", "code": 400}
+	# The link removed, read first: its time names the removal, and a repeat of
+	# the request, which finds none, tells the owner of nothing.
+	link = mochi.db.row("select created from links where crm=? and source=? and target=? and linktype=?", crm_id, object_id, target_id, linktype)
 	row_remove("links", "crm=? and source=? and target=? and linktype=?", [crm_id, object_id, target_id, linktype])
 	broadcast_event(crm_id, "link/delete", {
 		"crm": crm_id, "source": object_id,
 		"target": target_id, "linktype": linktype, "user": user_id
 	})
 	# Notify owner if watching
-	owner_id = get_owner_identity(crm_id)
-	notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_removed"))
+	if link:
+		owner_id = get_owner_identity(crm_id)
+		notify_watchers(object_id, crm_id, owner_id, user_id, mochi.app.label("notifications.body.link_removed"), link_change("unlink", target_id, linktype, link["created"]))
 	return {"success": True}
 
 # Attachment helper
+# do_attachment_delete deletes an attachment of an item, or of a comment on it,
+# for the owner's own action and a member's forwarded one. The attachment must
+# sit in the CRM (attachment_in_crm) and belong to the item the route names:
+# the item's own, or a comment's on that item. A comment's attachment follows
+# the comment's rule: its author, or the CRM's owner, may remove it, as only
+# they may change the comment.
 def do_attachment_delete(crm_id, crm, params, user_id):
 	attachment_id = params.get("attachment")
 	object_id = params.get("object")
 	if not attachment_id:
 		return {"error": "errors.attachment_id_required", "code": 400}
-	if object_id:
-		if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
-			return {"error": "errors.object_not_found", "code": 404}
-	if not attachment_exists(attachment_id):
+	if type(object_id) != "string" or not object_id:
+		return {"error": "errors.object_id_required", "code": 400}
+	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
+		return {"error": "errors.object_not_found", "code": 404}
+	if not attachment_identifier(attachment_id) or not attachment_exists(attachment_id):
 		return {"error": "errors.attachment_not_found", "code": 404}
-	# Unconditional, not an else: an object the caller does hold says nothing
-	# about the attachment they named, so supplying one must not stand in for
-	# binding the attachment itself.
+	# Unconditional: an object the caller does hold says nothing about the
+	# attachment they named, so naming one must not stand in for binding the
+	# attachment itself.
 	if not attachment_in_crm(attachment_id, crm_id):
 		return {"error": "errors.attachment_not_found", "code": 404}
-	attachment_delete(attachment_id)
+	attachment = attachment_row(attachment_id)
+	if attachment.get("kind") == "comment":
+		comment = mochi.db.row("select object, author from comments where id=?", attachment["object"])
+		if not comment or comment["object"] != object_id:
+			return {"error": "errors.attachment_not_found", "code": 404}
+		if user_id != comment["author"] and user_id != get_owner_identity(crm_id):
+			return {"error": "errors.access_denied", "code": 403}
+	elif attachment["object"] != object_id:
+		return {"error": "errors.attachment_not_found", "code": 404}
+	attachment_delete(attachment_id)  # attachment-ok: callers check write access first; the attachment is bound to the object above, a comment's to its author or the owner
 	broadcast_event(crm_id, "attachment/remove", {
 		"crm": crm_id, "attachment": attachment_id
 	})
@@ -9141,15 +10186,17 @@ def do_attachment_copy(crm_id, crm, params, user_id):
 # Class helpers
 def do_class_create(crm_id, crm, params):
 	name = params.get("name")
-	if not name or not name.strip():
+	if type(name) != "string" or not name.strip():
 		return {"error": "errors.name_is_required", "code": 400}
 	if check_length(name, 100):
 		return {"error": "errors.name_too_long", "code": 400}
 	class_id = structural_id(name)
 	if not class_id:
 		return {"error": "errors.invalid_name", "code": 400}
-	existing = mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id)
-	if existing:
+	if name_held(mochi.db.rows("select name from classes where crm=?", crm_id), name):
+		return {"error": "errors.class_name_taken", "code": 400}
+	class_id = structural_unique(class_id, lambda id: mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, id))
+	if not class_id:
 		return {"error": "errors.class_name_taken", "code": 400}
 	max_rank = mochi.db.row("select max(rank) as m from classes where crm=?", crm_id)
 	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
@@ -9163,18 +10210,20 @@ def do_class_create(crm_id, crm, params):
 
 def do_class_update(crm_id, crm, params):
 	class_id = params.get("class")
-	if not class_id:
+	if type(class_id) != "string" or not class_id:
 		return {"error": "errors.type_id_required", "code": 400}
 	class_row = mochi.db.row("select * from classes where crm=? and id=?", crm_id, class_id)
 	if not class_row:
 		return {"error": "errors.class_not_found", "code": 404}
 	name = params.get("name")
-	if check_length(name, 100):
-		return {"error": "errors.name_too_long", "code": 400}
 	if name != None and (type(name) != "string" or not name.strip()):
 		return {"error": "errors.name_is_required", "code": 400}
+	if check_length(name, 100):
+		return {"error": "errors.name_too_long", "code": 400}
 	title_input = params.get("title")
-	if check_length(title_input, 100):
+	if title_input != None and type(title_input) != "string":
+		return {"error": "errors.field_not_found", "code": 400}
+	if check_length(title_input, STRUCTURAL_LENGTH):
 		return {"error": "errors.title_too_long", "code": 400}
 	if title_input != None and title_input != "":
 		if not mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, title_input):
@@ -9217,24 +10266,28 @@ def do_field_create(crm_id, crm, params):
 	if not class_row:
 		return {"error": "errors.type_not_found", "code": 404}
 	name = params.get("name")
-	if not name or not name.strip():
+	if type(name) != "string" or not name.strip():
 		return {"error": "errors.name_is_required", "code": 400}
 	if check_length(name, 100):
 		return {"error": "errors.name_too_long", "code": 400}
+	if type(params.get("flags") or "") != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if check_length(params.get("flags"), 200):
 		return {"error": "errors.value_too_long", "code": 400}
-	fieldtype = params.get("fieldtype", "text")
-	if fieldtype not in ["text", "number", "date", "enumerated", "user", "object", "checkbox", "checklist"]:
+	fieldtype = params.get("fieldtype") or "text"
+	if fieldtype not in FIELD_TYPES:
 		return {"error": "errors.invalid_field_type", "code": 400}
 	field_id = structural_id(name)
 	if not field_id:
 		return {"error": "errors.invalid_name", "code": 400}
-	existing = mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if existing:
+	if name_held(mochi.db.rows("select name from fields where crm=? and class=?", crm_id, class_id), name):
+		return {"error": "errors.a_field_with_this_name_already_exists", "code": 400}
+	field_id = structural_unique(field_id, lambda id: mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, id))
+	if not field_id:
 		return {"error": "errors.a_field_with_this_name_already_exists", "code": 400}
 	max_rank = mochi.db.row("select max(rank) as m from fields where crm=? and class=?", crm_id, class_id)
 	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
-	flags = params.get("flags", "")
+	flags = params.get("flags") or ""
 	multi = 1 if params.get("multi") == "1" or params.get("multi") == "true" else 0
 	card = 1 if params.get("card") != "0" and params.get("card") != "false" else 0
 	rows = safe_int(params.get("rows"), 1)
@@ -9267,156 +10320,205 @@ def rows_in(before, ids, after=""):
 		out.extend(mochi.db.rows(before + placeholders + after, *chunk) or [])
 	return out
 
+# The kinds of link between two objects.
+LINK_TYPES = ["blocks", "relates", "duplicates"]
+
 def link_type(value):
 	"""Coerce a peer-supplied link type to one the validators accept. The three
 	HTTP paths all refuse anything outside this list, so a link stored under
 	another value could never be matched by a delete or produced by a client."""
-	if type(value) == "string" and value in ["blocks", "relates", "duplicates"]:
+	if type(value) == "string" and value in LINK_TYPES:
 		return value
 	return "relates"
 
-# field_remove(crm_id, class_id, field_id): delete a field and every reference
-# to it - the places rename_field_id rewrites. Values on the class's objects,
-# the view_fields rows of the views that show the class, the view columns that
-# name it, and the class's title, which becomes unset. Options go with the
-# field. Activity keeps the id: it is history.
-def field_remove(crm_id, class_id, field_id):
-	mochi.db.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", field_id, crm_id, class_id)
-	for view in views_for_class(crm_id, class_id):
-		row_remove("view_fields", "crm=? and view=? and field=?", [crm_id, view, field_id])
-		for column in ["columns", "rows", "sort", "border"]:
-			row_set("views", "crm=? and id=? and \"" + column + "\"=?", [crm_id, view, field_id], {column: ""})
-	row_set("classes", "crm=? and id=? and title=?", [crm_id, class_id, field_id], {"title": ""})
-	row_remove("options", "crm=? and class=? and field=?", [crm_id, class_id, field_id])
-	row_remove("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id])
+# The columns of a view that each name one field.
+VIEW_FIELD_COLUMNS = ["columns", "rows", "sort", "border"]
 
-# Rename a field ID across all tables that reference it
-def rename_field_id(crm_id, class_id, old_id, new_id):
-	row_rekey("fields", "crm=? and class=? and id=?", [crm_id, class_id, old_id], {"id": new_id})
-	row_rekey("options", "crm=? and class=? and field=?", [crm_id, class_id, old_id], {"field": new_id})
-	# Re-key field old_id -> new_id across this class's objects: re-merge each value under
-	# the new field id and tombstone the old (the merge upsert handles any new_id conflict).
-	for _v in mochi.db.rows("select object, value from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", old_id, crm_id, class_id):
-		row_merge("values", ["object", "field"], {"object": _v["object"], "field": new_id, "value": _v["value"]})
-		row_remove("values", "object=? and field=?", [_v["object"], old_id])
-	# Field ids are scoped to their class (fields is keyed crm+class+id), so two
-	# classes may each own a field called "status". Only views that actually show
-	# this class may be rewritten: a view is bound to classes through
-	# view_classes, and a view with no rows there shows every class.
-	for view in views_for_class(crm_id, class_id):
-		# view_fields is keyed (crm, view, field), so rekeying old_id onto a view
-		# that already lists new_id would collide. The existing row wins - it
-		# carries the rank the user chose for that field.
-		if mochi.db.exists("select 1 from view_fields where crm=? and view=? and field=?", crm_id, view, new_id):
-			row_remove("view_fields", "crm=? and view=? and field=?", [crm_id, view, old_id])
+# field_remove(crm_id, class_id, field_id, handle) deletes a field of a class and
+# every reference to it, within the caller's transaction: the values of the
+# class's objects, its options, the class's title pointer, which becomes unset,
+# and the field's place in every view showing the class that no other class it
+# shows keeps a field of that id for (view_shares). Activity keeps the id: it is
+# history.
+def field_remove(crm_id, class_id, field_id, handle):
+	handle.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", field_id, crm_id, class_id)
+	for view in views_for_class(crm_id, class_id, handle):
+		if view_shares(crm_id, view, class_id, field_id, handle):
+			continue
+		handle.execute("delete from view_fields where crm=? and view=? and field=?", crm_id, view, field_id)
+		for column in VIEW_FIELD_COLUMNS:
+			handle.execute("update views set \"" + column + "\"='' where crm=? and id=? and \"" + column + "\"=?", crm_id, view, field_id)
+	handle.execute("update classes set title='' where crm=? and id=? and title=?", crm_id, class_id, field_id)
+	handle.execute("delete from options where crm=? and class=? and field=?", crm_id, class_id, field_id)
+	handle.execute("delete from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
+
+# field_rename(crm_id, class_id, old_id, new_id, handle) gives a field of a class
+# a new id, within the caller's transaction: a row under the new id copying the
+# old one's columns, then its options, the values of the class's objects, their
+# activity and the class's title pointer moved to it, then the old row deleted.
+# Options reference their field (a foreign key with no update action), so the
+# new row exists before they move and the old one goes after. A view names a
+# field by id for every class it shows, so only a view in which no other class
+# keeps a field of the old id follows the rename (view_shares): rewriting one
+# that does would take that class's field from it.
+def field_rename(crm_id, class_id, old_id, new_id, handle):
+	columns = ", ".join(["\"" + c + "\"" for c in FIELD_COLUMNS if c not in ["class", "id"]])
+	handle.execute("insert into fields (crm, class, id, " + columns + ") select crm, class, ?, " + columns + " from fields where crm=? and class=? and id=?", new_id, crm_id, class_id, old_id)
+	handle.execute("update options set field=? where crm=? and class=? and field=?", new_id, crm_id, class_id, old_id)
+	# A value the class's objects hold under the new id belongs to no field
+	# (the class has none of that id), so it gives way to the moving one.
+	handle.execute("delete from \"values\" where field=? and object in (select id from objects where crm=? and class=?)", new_id, crm_id, class_id)
+	handle.execute("update \"values\" set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
+	handle.execute("update activity set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
+	for view in views_for_class(crm_id, class_id, handle):
+		if view_shares(crm_id, view, class_id, old_id, handle):
+			continue
+		# view_fields is keyed (crm, view, field): a view already listing the
+		# new id keeps that row, with the place the user gave it.
+		if handle.exists("select 1 from view_fields where crm=? and view=? and field=?", crm_id, view, new_id):
+			handle.execute("delete from view_fields where crm=? and view=? and field=?", crm_id, view, old_id)
 		else:
-			row_rekey("view_fields", "crm=? and view=? and field=?", [crm_id, view, old_id], {"field": new_id})
-		for column in ["columns", "rows", "sort", "border"]:
-			row_set("views", "crm=? and id=? and \"" + column + "\"=?", [crm_id, view, old_id], {column: new_id})
-	mochi.db.execute("update activity set field=? where field=? and object in (select id from objects where crm=? and class=?)", new_id, old_id, crm_id, class_id)
-	row_set("classes", "crm=? and id=? and title=?", [crm_id, class_id, old_id], {"title": new_id})
+			handle.execute("update view_fields set field=? where crm=? and view=? and field=?", new_id, crm_id, view, old_id)
+		for column in VIEW_FIELD_COLUMNS:
+			handle.execute("update views set \"" + column + "\"=? where crm=? and id=? and \"" + column + "\"=?", new_id, crm_id, view, old_id)
+	handle.execute("update classes set title=? where crm=? and id=? and title=?", new_id, crm_id, class_id, old_id)
+	handle.execute("delete from fields where crm=? and class=? and id=?", crm_id, class_id, old_id)
 
-def views_for_class(crm_id, class_id):
-	"""Ids of the views that show class_id: those naming it in view_classes, plus
-	those naming no class at all, which show every class."""
-	rows = mochi.db.rows("select id from views where crm=? and (id in (select view from view_classes where crm=? and class=?) or id not in (select view from view_classes where crm=?))", crm_id, crm_id, class_id, crm_id) or []
+# views_for_class(crm_id, class_id, handle) -> the ids of the views that show a
+# class: those naming it in view_classes, and those naming no class, which show
+# every class.
+def views_for_class(crm_id, class_id, handle):
+	rows = handle.rows("select id from views where crm=? and (id in (select view from view_classes where crm=? and class=?) or id not in (select view from view_classes where crm=?))", crm_id, crm_id, class_id, crm_id) or []
 	return [row["id"] for row in rows]
-def do_field_update(crm_id, crm, params):
-	class_id = params.get("class")
-	field_id = params.get("field")
-	if not class_id or not field_id:
-		return {"error": "errors.type_and_field_id_required", "code": 400}
-	field_row = mochi.db.row("select * from fields where crm=? and class=? and id=?", crm_id, class_id, field_id)
-	if not field_row:
-		return {"error": "errors.field_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	if check_length(params.get("flags"), 200):
-		return {"error": "errors.value_too_long", "code": 400}
-	if check_length(params.get("id"), 100):
-		return {"error": "errors.value_too_long", "code": 400}
+
+# view_shares(crm_id, view_id, class_id, field_id, handle) -> whether a class the
+# view shows, other than class_id, has a field field_id: every class when the
+# view names none.
+def view_shares(crm_id, view_id, class_id, field_id, handle):
+	return handle.exists("select 1 from fields where crm=? and id=? and class!=? and (class in (select class from view_classes where crm=? and view=?) or not exists (select 1 from view_classes where crm=? and view=?))", crm_id, field_id, class_id, crm_id, view_id, crm_id, view_id)
+# field_updates(params) -> (updates, refusal): the columns a field/update writes,
+# each attribute it names judged as its column's value, with the refusal for
+# the first that is not one, so nothing is written for a request any part of
+# which is refused. The params come from the owner's own client and, forwarded,
+# from a subscriber's, so each is checked for its type before it is used: a
+# method called on the wrong type ends the handler. A text attribute is at most
+# 1000 characters; rows is a whole number, with "" restoring the single line.
+def field_updates(params):
+	updates = {}
 	name = params.get("name")
-	flags = params.get("flags")
-	multi = params.get("multi")
-	card = params.get("card")
-	position = params.get("position")
-	rows_val = params.get("rows")
-	if rows_val != None and not mochi.text.valid(str(rows_val), "numeric"):
-		return {"error": "errors.invalid_value", "code": 400}
-	rows_number = int(rows_val) if rows_val != None else None
 	if name != None:
 		if type(name) != "string" or not name.strip():
-			return {"error": "errors.name_is_required", "code": 400}
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"name": name.strip()})
+			return None, {"error": "errors.name_is_required", "code": 400}
+		if check_length(name, 100):
+			return None, {"error": "errors.name_too_long", "code": 400}
+		updates["name"] = name.strip()
+	flags = params.get("flags")
 	if flags != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"flags": flags})
-	if multi != None:
-		multi_val = 1 if multi == "1" or multi == "true" else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"multi": multi_val})
-	if card != None:
-		card_val = 1 if card == "1" or card == "true" else 0
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"card": card_val})
-	if position != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"position": position})
-	if rows_number != None:
-		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rows": rows_number})
-	# Rename field ID if requested
-	new_id = params.get("id")
-	if new_id != None:
-		new_id = new_id.strip().lower()
-		if new_id and new_id != field_id:
-			for ch in new_id.elems():
-				if ch != "_" and not ch.isalnum():
-					return {"error": "errors.invalid_field_id", "code": 400}
-			if mochi.db.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
-				return {"error": "errors.a_field_with_this_id_already_exists", "code": 400}
-			rename_field_id(crm_id, class_id, field_id, new_id)
-	update_data = {"crm": crm_id, "class": class_id, "id": new_id if (new_id != None and new_id and new_id != field_id) else field_id}
-	if new_id != None and new_id and new_id != field_id:
-		update_data["previous"] = field_id
-	if name != None:
-		update_data["name"] = name.strip()
-	if flags != None:
-		update_data["flags"] = flags
-	if multi != None:
-		update_data["multi"] = 1 if multi == "1" or multi == "true" else 0
-	if card != None:
-		update_data["card"] = 1 if card == "1" or card == "true" else 0
-	if position != None:
-		update_data["position"] = position
-	if rows_number != None:
-		update_data["rows"] = rows_number
-	# The validation attributes, matching the owner HTTP path field for field.
-	# minlength/maxlength go through safe_int there, so they do here too. They
-	# are written under the id the field has now, after any rename above.
-	for key in ["min", "max", "pattern", "prefix", "suffix", "format"]:
+		if type(flags) != "string":
+			return None, {"error": "errors.invalid_value", "code": 400}
+		if check_length(flags, 200):
+			return None, {"error": "errors.value_too_long", "code": 400}
+		updates["flags"] = flags
+	for key in ["multi", "card"]:
 		value = params.get(key)
 		if value != None:
-			row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, update_data["id"]], {key: value})
-			update_data[key] = value
+			updates[key] = 1 if value in ("1", "true") else 0
+	for key in ["min", "max", "pattern", "prefix", "suffix", "format", "position"]:
+		value = params.get(key)
+		if value != None:
+			if type(value) != "string":
+				return None, {"error": "errors.invalid_value", "code": 400}
+			if check_length(value, 1000):
+				return None, {"error": "errors.value_too_long", "code": 400}
+			updates[key] = value
 	for key in ["minlength", "maxlength"]:
 		value = params.get(key)
 		if value != None:
-			number = safe_int(value)
-			row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, update_data["id"]], {key: number})
-			update_data[key] = number
-	broadcast_event(crm_id, "field/update", update_data)
+			updates[key] = safe_int(value)
+	rows = params.get("rows")
+	if rows != None:
+		if rows == "":
+			updates["rows"] = 1
+		elif type(rows) == "string" and len(rows) <= 9 and mochi.text.valid(rows, "integer") and int(rows) >= 0:
+			updates["rows"] = int(rows)
+		elif type(rows) == "int" and rows >= 0 and rows < 1000000000:
+			updates["rows"] = rows
+		else:
+			return None, {"error": "errors.invalid_value", "code": 400}
+	return updates, None
+
+# field_identifier(field_id, value) -> (new_id, refusal): the id a field/update
+# renames field_id to, None when it names none or the one it has.
+def field_identifier(field_id, value):
+	if value == None:
+		return None, None
+	if type(value) != "string":
+		return None, {"error": "errors.invalid_field_id", "code": 400}
+	new_id = value.strip().lower()
+	if not new_id:
+		return None, {"error": "errors.field_id_cannot_be_empty", "code": 400}
+	if text_length(new_id) > STRUCTURAL_LENGTH:
+		return None, {"error": "errors.value_too_long", "code": 400}
+	if new_id == field_id:
+		return None, None
+	# The rule a minted id meets, "-" among it, by character.
+	if not structural_valid(new_id):
+		return None, {"error": "errors.invalid_field_id", "code": 400}
+	return new_id, None
+
+# do_field_update changes a field's attributes and its id, for the owner's own
+# action and a subscriber's forwarded one. Every input is judged before the
+# first write, and the writes, the rename among them, go in one transaction
+# whose commit sends the event, so a refused request leaves nothing changed
+# that subscribers are not told of.
+def do_field_update(crm_id, crm, params):
+	class_id = params.get("class")
+	field_id = params.get("field")
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
+		return {"error": "errors.type_and_field_id_required", "code": 400}
+	updates, refusal = field_updates(params)
+	if refusal:
+		return refusal
+	new_id, refusal = field_identifier(field_id, params.get("id"))
+	if refusal:
+		return refusal
+	handle = mochi.db.transaction()
+	if not handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, field_id):
+		handle.rollback()
+		return {"error": "errors.field_not_found", "code": 404}
+	if new_id and handle.exists("select 1 from fields where crm=? and class=? and id=?", crm_id, class_id, new_id):
+		handle.rollback()
+		return {"error": "errors.a_field_with_this_id_already_exists", "code": 400}
+	if updates:
+		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], updates, handle)
+	data = {"crm": crm_id, "class": class_id, "id": field_id}
+	if new_id:
+		field_rename(crm_id, class_id, field_id, new_id, handle)
+		data["id"] = new_id
+		data["previous"] = field_id
+	data.update(updates)
+	events_commit(crm_id, [{"event": "field/update", "data": data}], handle)
 	return {"success": True}
 
+# do_field_delete deletes a field with every reference to it (field_remove), for
+# the owner's own action and a subscriber's forwarded one.
 def do_field_delete(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
-	if not class_id or not field_id:
+	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
 		return {"error": "errors.type_and_field_id_required", "code": 400}
-	field_remove(crm_id, class_id, field_id)
-	broadcast_event(crm_id, "field/delete", {"crm": crm_id, "class": class_id, "id": field_id})
+	handle = mochi.db.transaction()
+	field_remove(crm_id, class_id, field_id, handle)
+	events_commit(crm_id, [{"event": "field/delete", "data": {"crm": crm_id, "class": class_id, "id": field_id}}], handle)
 	return {"success": True}
 
 def do_field_reorder(crm_id, crm, params):
 	class_id = params.get("class")
 	if not class_id:
 		return {"error": "errors.type_id_required", "code": 400}
-	order_str = params.get("order", "")
+	order_str = params.get("order") or ""
+	if type(order_str) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	order = [f.strip() for f in order_str.split(",") if f.strip()]
 	for i, field_id in enumerate(order):
 		row_set("fields", "crm=? and class=? and id=?", [crm_id, class_id, field_id], {"rank": i})
@@ -9435,24 +10537,28 @@ def do_option_create(crm_id, crm, params):
 	if field_row["fieldtype"] != "enumerated":
 		return {"error": "errors.field_not_enumerated", "code": 400}
 	name = params.get("name")
-	if not name or not name.strip():
+	if type(name) != "string" or not name.strip():
 		return {"error": "errors.name_is_required", "code": 400}
 	if check_length(name, 100):
 		return {"error": "errors.name_too_long", "code": 400}
-	if check_length(params.get("colour"), 20):
-		return {"error": "errors.colour_too_long", "code": 400}
-	if check_length(params.get("icon"), 100):
+	colour = params.get("colour") or "#94a3b8"
+	icon = params.get("icon") or ""
+	if type(colour) != "string" or type(icon) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
+	if check_length(colour, 20):
+		return {"error": "errors.value_too_long", "code": 400}
+	if check_length(icon, 100):
 		return {"error": "errors.icon_too_long", "code": 400}
 	option_id = structural_id(name)
 	if not option_id:
 		return {"error": "errors.invalid_name", "code": 400}
-	existing = mochi.db.exists("select 1 from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
-	if existing:
+	if name_held(mochi.db.rows("select name from options where crm=? and class=? and field=?", crm_id, class_id, field_id), name):
+		return {"error": "errors.an_option_with_this_name_already_exists", "code": 400}
+	option_id = structural_unique(option_id, lambda id: mochi.db.exists("select 1 from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, id))
+	if not option_id:
 		return {"error": "errors.an_option_with_this_name_already_exists", "code": 400}
 	max_rank = mochi.db.row("select max(rank) as m from options where crm=? and class=? and field=?", crm_id, class_id, field_id)
 	rank = (max_rank["m"] or 0) + 1 if max_rank else 0
-	colour = params.get("colour", "#94a3b8")
-	icon = params.get("icon", "")
 	row_merge("options", ["crm", "class", "field", "id"], {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id, "name": name.strip(), "colour": colour, "icon": icon, "rank": rank})
 	broadcast_event(crm_id, "option/create", {
 		"crm": crm_id, "class": class_id, "field": field_id,
@@ -9464,42 +10570,55 @@ def do_option_update(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
 	option_id = params.get("option")
-	if not class_id or not field_id or not option_id:
+	if not text(class_id) or not text(field_id) or not text(option_id):
 		return {"error": "errors.option_id_required", "code": 400}
 	option_row = mochi.db.row("select * from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
 	if not option_row:
 		return {"error": "errors.option_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	if check_length(params.get("colour"), 20):
-		return {"error": "errors.colour_too_long", "code": 400}
-	if check_length(params.get("icon"), 100):
-		return {"error": "errors.icon_too_long", "code": 400}
-	name = params.get("name")
-	colour = params.get("colour")
-	icon = params.get("icon")
-	if name != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"name": name.strip()})
-	if colour != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"colour": colour})
-	if icon != None:
-		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"icon": icon})
+	updates, refusal = option_updates(params)
+	if refusal:
+		return refusal
+	if updates:
+		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], updates)
 	update_data = {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id}
-	if name != None:
-		update_data["name"] = name.strip()
-	if colour != None:
-		update_data["colour"] = colour
-	if icon != None:
-		update_data["icon"] = icon
+	update_data.update(updates)
 	broadcast_event(crm_id, "option/update", update_data)
 	return {"success": True}
 
+# option_updates(params) -> (updates, refusal): the columns an option/update
+# writes, every attribute it names judged before any is written: a name that is
+# not empty, and a colour and an icon within their lengths, each text.
+def option_updates(params):
+	updates = {}
+	name = params.get("name")
+	if name != None:
+		if type(name) != "string" or not name.strip():
+			return None, {"error": "errors.name_is_required", "code": 400}
+		if check_length(name, 100):
+			return None, {"error": "errors.name_too_long", "code": 400}
+		updates["name"] = name.strip()
+	for key, limit, error in [("colour", 20, "errors.value_too_long"), ("icon", 100, "errors.icon_too_long")]:
+		value = params.get(key)
+		if value != None:
+			if type(value) != "string":
+				return None, {"error": "errors.invalid_value", "code": 400}
+			if check_length(value, limit):
+				return None, {"error": error, "code": 400}
+			updates[key] = value
+	return updates, None
+
+# do_option_delete deletes an option of a field, for the owner's own action and
+# a member's forwarded one, refusing one an item of the field's class still
+# holds: those items would keep an option that no longer exists and show as
+# holding none. The board offers no Delete for a column in use either.
 def do_option_delete(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
 	option_id = params.get("option")
-	if not class_id or not field_id or not option_id:
+	if not text(class_id) or not text(field_id) or not text(option_id):
 		return {"error": "errors.option_id_required", "code": 400}
+	if mochi.db.exists("select 1 from \"values\" v join objects o on o.id=v.object where o.crm=? and o.class=? and v.field=? and v.value=?", crm_id, class_id, field_id, option_id):
+		return {"error": "errors.option_in_use", "code": 409}
 	row_remove("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id])
 	broadcast_event(crm_id, "option/delete", {"crm": crm_id, "class": class_id, "field": field_id, "id": option_id})
 	return {"success": True}
@@ -9509,7 +10628,9 @@ def do_option_reorder(crm_id, crm, params):
 	field_id = params.get("field")
 	if not class_id or not field_id:
 		return {"error": "errors.type_and_field_id_required", "code": 400}
-	order_str = params.get("order", "")
+	order_str = params.get("order") or ""
+	if type(order_str) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	order = [o.strip() for o in order_str.split(",") if o.strip()]
 	for i, option_id in enumerate(order):
 		row_set("options", "crm=? and class=? and field=? and id=?", [crm_id, class_id, field_id, option_id], {"rank": i})
@@ -9524,7 +10645,11 @@ def do_hierarchy_set(crm_id, crm, params):
 	class_row = mochi.db.row("select id from classes where crm=? and id=?", crm_id, class_id)
 	if not class_row:
 		return {"error": "errors.type_not_found", "code": 404}
+	# A comma-separated list of parent classes, "" for the top level alone,
+	# and "_none_" (or no list) for none.
 	parents_str = params.get("parents")
+	if parents_str != None and type(parents_str) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	if parents_str == None or parents_str == "_none_":
 		parents = []
 	elif parents_str == "":
@@ -9539,142 +10664,148 @@ def do_hierarchy_set(crm_id, crm, params):
 				continue
 		row_merge("hierarchy", ["crm", "class", "parent"], {"crm": crm_id, "class": class_id, "parent": parent})
 	broadcast_event(crm_id, "hierarchy/set", {
-		"crm": crm_id, "class": class_id, "parents": parents
+		"crm": crm_id, "class": class_id, "parents": hierarchy_parents(crm_id, class_id)
 	})
 	return {"success": True}
 
 # View helpers
+
+# view_refusal(crm_id, params) -> the refusal for the first view attribute a
+# view/create or view/update names that is not one, else None. Each is text, so
+# no method meets the wrong type; the view's type and direction are ones a view
+# has, and each class it lists is one the CRM has.
+def view_refusal(crm_id, params):
+	for key in ["name"] + VIEW_ATTRIBUTES:
+		value = params.get(key)
+		if value != None and type(value) != "string":
+			return {"error": "errors.invalid_value", "code": 400}
+	if check_length(params.get("name"), 100):
+		return {"error": "errors.name_too_long", "code": 400}
+	for key in ["filter", "columns", "rows", "fields", "sort", "border", "classes"]:
+		if check_length(params.get(key), 10000):
+			return {"error": "errors.value_too_long", "code": 400}
+	if view_show(params.get("show")) == None:
+		return {"error": "errors.invalid_value", "code": 400}
+	viewtype = params.get("viewtype")
+	if viewtype and viewtype not in VIEW_TYPES:
+		return {"error": "errors.invalid_view_type", "code": 400}
+	direction = params.get("direction")
+	if direction and direction not in VIEW_DIRECTIONS:
+		return {"error": "errors.invalid_direction", "code": 400}
+	if view_classes_invalid(crm_id, params.get("classes")):
+		return {"error": "errors.class_not_found", "code": 400}
+	return None
+
 def do_view_create(crm_id, crm, params):
+	refusal = view_refusal(crm_id, params)
+	if refusal:
+		return refusal
 	name = params.get("name")
 	if not name or not name.strip():
 		return {"error": "errors.name_is_required", "code": 400}
-	if check_length(name, 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(params.get(vf), 10000):
-			return {"error": "errors.value_too_long", "code": 400}
-	viewtype = params.get("viewtype", "board")
-	if viewtype not in ["board", "list"]:
-		return {"error": "errors.invalid_view_type", "code": 400}
+	viewtype = params.get("viewtype") or "board"
 	view_id = structural_id(name)
 	if not view_id:
 		return {"error": "errors.invalid_name", "code": 400}
-	existing = mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id)
-	if existing:
+	if name_held(mochi.db.rows("select name from views where crm=?", crm_id), name):
 		return {"error": "errors.view_name_taken", "code": 400}
-	filter_str = params.get("filter", "")
-	columns = params.get("columns", "")
+	view_id = structural_unique(view_id, lambda id: mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, id))
+	if not view_id:
+		return {"error": "errors.view_name_taken", "code": 400}
+	filter_str = params.get("filter") or ""
+	columns = params.get("columns") or ""
 	if viewtype == "board" and not columns:
 		return {"error": "errors.columns_field_is_required_for_board_views", "code": 400}
-	rows = params.get("rows", "")
-	view_classes = params.get("classes", "")
-	if view_classes_invalid(crm_id, view_classes):
-		return {"error": "errors.class_not_found", "code": 400}
+	rows = params.get("rows") or ""
+	view_classes = params.get("classes") or ""
 	fields = params.get("fields") or view_fields_default(crm_id, view_classes)
-	sort = params.get("sort", "")
-	direction = params.get("direction", "asc")
-	border = params.get("border", "")
+	sort = params.get("sort") or ""
+	direction = params.get("direction") or "asc"
+	border = params.get("border") or ""
 	next_rank = mochi.db.row("select coalesce(max(rank), -1) + 1 as r from views where crm=?", crm_id)
 	rank = next_rank["r"] if next_rank else 0
-	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border})
-	for i, field in enumerate(fields.split(",")):
-		if field.strip():
-			row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if view_classes:
-		for cls_id in [c.strip() for c in view_classes.split(",") if c.strip()]:
-			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-	broadcast_event(crm_id, "view/create", {
-		"crm": crm_id, "id": view_id, "name": name.strip(),
-		"viewtype": viewtype, "filter": filter_str, "columns": columns,
-		"rows": rows, "fields": fields, "sort": sort, "direction": direction,
-		"border": border
-	})
+	handle = mochi.db.transaction()
+	row_merge("views", ["crm", "id"], {"crm": crm_id, "id": view_id, "name": name.strip(), "viewtype": viewtype, "filter": filter_str, "columns": columns, "rows": rows, "sort": sort, "direction": direction, "rank": rank, "border": border, "show": view_show(params.get("show"))}, handle)
+	view_lists(crm_id, view_id, fields, view_classes, handle)
+	handle.commit()
+	payload = view_payload(crm_id, view_id)
+	if payload:
+		broadcast_event(crm_id, "view/create", payload)
 	return {"id": view_id, "name": name.strip(), "viewtype": viewtype}
 
-def do_view_update(crm_id, crm, params):
-	view_id = params.get("view")
-	if not view_id:
-		return {"error": "errors.view_id_required", "code": 400}
-	view = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if not view:
-		return {"error": "errors.view_not_found", "code": 404}
-	if check_length(params.get("name"), 100):
-		return {"error": "errors.name_too_long", "code": 400}
-	for vf in ["filter", "columns", "rows", "fields", "sort", "border"]:
-		if check_length(params.get(vf), 10000):
-			return {"error": "errors.value_too_long", "code": 400}
-	if view_classes_invalid(crm_id, params.get("classes")):
-		return {"error": "errors.class_not_found", "code": 400}
-	name = params.get("name")
-	viewtype = params.get("viewtype")
-	filter_str = params.get("filter")
-	columns = params.get("columns")
-	rows = params.get("rows")
-	fields = params.get("fields")
-	sort = params.get("sort")
-	direction = params.get("direction")
-	if name != None and name.strip() != "":
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"name": name.strip()})
-	if viewtype != None and viewtype != "":
-		if viewtype not in ["board", "list"]:
-			return {"error": "errors.invalid_view_type", "code": 400}
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"viewtype": viewtype})
-	if filter_str != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"filter": filter_str})
-	if columns != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"columns": columns})
-	if rows != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rows": rows})
+# view_lists(crm_id, view_id, fields, classes, handle) writes a view's field and
+# class lists, each comma-separated, None leaving that list as it is.
+def view_lists(crm_id, view_id, fields, classes, handle):
 	if fields != None:
-		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
+		row_remove("view_fields", "crm=? and view=?", [crm_id, view_id], handle)
 		for i, field in enumerate(fields.split(",")):
 			if field.strip():
-				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i})
-	if sort != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"sort": sort})
-	if direction != None and direction != "":
-		if direction not in ["asc", "desc"]:
-			return {"error": "errors.invalid_direction", "code": 400}
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"direction": direction})
-	border = params.get("border")
-	if border != None:
-		row_set("views", "crm=? and id=?", [crm_id, view_id], {"border": border})
-	view_classes_input = params.get("classes")
-	if view_classes_input != None:
-		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-		if view_classes_input:
-			cls_ids = [c.strip() for c in view_classes_input.split(",") if c.strip()]
-			for cls_id in cls_ids:
-				row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": cls_id})
-	updated = mochi.db.row("select * from views where crm=? and id=?", crm_id, view_id)
-	if updated:
-		view_fields = mochi.db.rows("select field from view_fields where crm=? and view=? order by rank", crm_id, view_id) or []
-		updated_fields = ",".join([vf["field"] for vf in view_fields])
-		broadcast_event(crm_id, "view/update", {
-			"crm": crm_id, "id": view_id,
-			"name": updated["name"], "viewtype": updated["viewtype"],
-			"filter": updated["filter"], "columns": updated["columns"],
-			"rows": updated["rows"], "fields": updated_fields,
-			"sort": updated["sort"], "direction": updated["direction"],
-			"rank": updated["rank"], "border": updated["border"]
-		})
+				row_merge("view_fields", ["crm", "view", "field"], {"crm": crm_id, "view": view_id, "field": field.strip(), "rank": i}, handle)
+	if classes != None:
+		row_remove("view_classes", "crm=? and view=?", [crm_id, view_id], handle)
+		for class_id in [c.strip() for c in classes.split(",") if c.strip()]:
+			row_merge("view_classes", ["crm", "view", "class"], {"crm": crm_id, "view": view_id, "class": class_id}, handle)
+
+# do_view_update changes a view, for the owner's own action and a subscriber's
+# forwarded one. Every input is judged before the first write (view_refusal),
+# and the writes go in one transaction, so a refused request changes nothing.
+# An empty name, type or direction leaves the one the view has.
+def do_view_update(crm_id, crm, params):
+	view_id = params.get("view")
+	if type(view_id) != "string" or not view_id:
+		return {"error": "errors.view_id_required", "code": 400}
+	if not mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id):
+		return {"error": "errors.view_not_found", "code": 404}
+	refusal = view_refusal(crm_id, params)
+	if refusal:
+		return refusal
+	updates = {}
+	name = params.get("name")
+	if name != None and name.strip() != "":
+		updates["name"] = name.strip()
+	for key in ["viewtype", "direction"]:
+		if params.get(key):
+			updates[key] = params[key]
+	for key in ["filter", "columns", "rows", "sort", "border"]:
+		if params.get(key) != None:
+			updates[key] = params[key]
+	if params.get("show") != None:
+		updates["show"] = view_show(params["show"])
+	handle = mochi.db.transaction()
+	if updates:
+		row_set("views", "crm=? and id=?", [crm_id, view_id], updates, handle)
+	view_lists(crm_id, view_id, params.get("fields"), params.get("classes"), handle)
+	handle.commit()
+	payload = view_payload(crm_id, view_id)
+	if payload:
+		broadcast_event(crm_id, "view/update", payload)
 	return {"success": True}
 
 def do_view_delete(crm_id, crm, params):
 	view_id = params.get("view")
-	if not view_id:
+	if type(view_id) != "string" or not view_id:
 		return {"error": "errors.view_id_required", "code": 400}
 	count = mochi.db.row("select count(*) as cnt from views where crm=?", crm_id)
 	if count and count["cnt"] <= 1:
 		return {"error": "errors.cannot_delete_the_last_view", "code": 400}
-	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id])
-	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id])
-	row_remove("views", "crm=? and id=?", [crm_id, view_id])
+	view_remove(crm_id, view_id)
 	broadcast_event(crm_id, "view/delete", {"crm": crm_id, "id": view_id})
 	return {"success": True}
 
+# view_remove(crm_id, view_id) deletes a view: its field and class rows first,
+# since both reference the view (their foreign keys), then the view. The
+# owner's delete and a replica's view/delete both go through here.
+def view_remove(crm_id, view_id):
+	handle = mochi.db.transaction()
+	row_remove("view_fields", "crm=? and view=?", [crm_id, view_id], handle)
+	row_remove("view_classes", "crm=? and view=?", [crm_id, view_id], handle)
+	row_remove("views", "crm=? and id=?", [crm_id, view_id], handle)
+	handle.commit()
+
 def do_view_reorder(crm_id, crm, params):
-	order_str = params.get("order", "")
+	order_str = params.get("order") or ""
+	if type(order_str) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	order = [v.strip() for v in order_str.split(",") if v.strip()]
 	for i, view_id in enumerate(order):
 		row_set("views", "crm=? and id=?", [crm_id, view_id], {"rank": i})

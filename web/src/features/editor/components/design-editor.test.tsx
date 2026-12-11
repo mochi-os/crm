@@ -22,6 +22,11 @@ vi.mock('@/api/crms', () => ({
     listObjects: vi.fn(),
     reorderFields: vi.fn(),
     reorderViews: vi.fn(),
+    createClass: vi.fn(),
+    setHierarchy: vi.fn(),
+    deleteClass: vi.fn(),
+    createView: vi.fn(),
+    updateView: vi.fn(),
   },
 }))
 vi.mock('@mochi/web', async (importOriginal) => ({
@@ -30,19 +35,54 @@ vi.mock('@mochi/web', async (importOriginal) => ({
 }))
 vi.mock('./design-preview', () => ({ DesignPreview: () => null }))
 // The class sheet owns the field drag; here it lists the fields in the order
-// it is given and offers one button that reverses them.
+// it is given and offers one button that reverses them. In create mode it is
+// one button that creates a class with every parent switched off.
 vi.mock('./edit-dialogs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./edit-dialogs')>()),
+  // The view sheet adds a list view that draws its own Class and ID columns,
+  // and turns the ID column on for the view being edited.
+  ViewSheet: ({
+    mode,
+    onCreate,
+    onUpdate,
+  }: {
+    mode?: string
+    onCreate?: (...values: unknown[]) => Promise<void> | void
+    onUpdate?: (updates: { show: string }) => void
+  }) =>
+    mode === 'create' ? (
+      <button
+        onClick={() =>
+          void onCreate?.('Ids', 'list', '', '', ['title'], '', 'asc', ['task'], '', ['class', 'id'])
+        }
+      >
+        Create a view with its own columns
+      </button>
+    ) : (
+      <button onClick={() => onUpdate?.({ show: 'id' })}>
+        Show the ID column
+      </button>
+    ),
   ClassSheet: ({
     mode,
     fields,
     onReorderFields,
+    onCreate,
   }: {
     mode?: string
     fields?: CrmField[]
     onReorderFields?: (order: string[]) => void
+    onCreate?: (
+      name: string,
+      parents: string[],
+      fields: []
+    ) => Promise<void> | void
   }) =>
-    mode === 'create' ? null : (
+    mode === 'create' ? (
+      <button onClick={() => void onCreate?.('Partner', [], [])}>
+        Create unparented class
+      </button>
+    ) : (
       <>
         <p>fields {fields?.map((field) => field.name).join(', ')}</p>
         <button
@@ -156,5 +196,73 @@ describe('DesignEditor reorder', () => {
     request.reject({ response: { status: 500 } })
     expect(await screen.findByText('fields Title, Owner')).toBeInTheDocument()
     expect(toastError).toHaveBeenCalledWith('Failed to reorder fields')
+  })
+})
+
+// A class created with Top level switched off is sent its empty list of
+// parents: left out, the server's default made it top level (#825).
+describe('DesignEditor class create', () => {
+  beforeEach(() => {
+    vi.mocked(crmsApi.listObjects).mockResolvedValue({
+      data: { objects: [] },
+    } as never)
+    vi.mocked(crmsApi.createClass).mockResolvedValue({
+      data: { id: 'partner', name: 'Partner', rank: 2 },
+    } as never)
+    vi.mocked(crmsApi.setHierarchy).mockResolvedValue({
+      data: { success: true },
+    } as never)
+  })
+
+  it('sends the hierarchy when no parent is chosen', async () => {
+    show()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create unparented class' })
+    )
+    await waitFor(() =>
+      expect(crmsApi.setHierarchy).toHaveBeenCalledWith('c1', 'partner', [])
+    )
+  })
+})
+
+// A list view's own Class and ID columns are stored apart from its fields
+// (show), on create and on update, so they survive a reload.
+describe('DesignEditor view columns', () => {
+  beforeEach(() => {
+    vi.mocked(crmsApi.listObjects).mockResolvedValue({
+      data: { objects: [] },
+    } as never)
+    vi.mocked(crmsApi.createView).mockResolvedValue({
+      data: { id: 'ids', name: 'Ids', viewtype: 'list' },
+    } as never)
+    vi.mocked(crmsApi.updateView).mockResolvedValue({
+      data: { success: true },
+    } as never)
+  })
+
+  it('sends the columns a new view shows', async () => {
+    show()
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Create a view with its own columns',
+      })
+    )
+    await waitFor(() =>
+      expect(crmsApi.createView).toHaveBeenCalledWith(
+        'c1',
+        expect.objectContaining({ name: 'Ids', show: 'class,id' })
+      )
+    )
+  })
+
+  it('sends the columns an edited view shows', async () => {
+    show()
+    fireEvent.click(await screen.findByText('Board'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the ID column' }))
+    await waitFor(() =>
+      expect(crmsApi.updateView).toHaveBeenCalledWith('c1', 'board', {
+        show: 'id',
+      })
+    )
   })
 })

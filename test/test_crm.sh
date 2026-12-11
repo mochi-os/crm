@@ -10,7 +10,7 @@
 set -e
 
 SCRIPT_DIR="$(dirname "$0")"
-CURL_HELPER="/home/alistair/mochi/claude/scripts/curl.sh"
+CURL_HELPER="$SCRIPT_DIR/../../../claude/scripts/curl.sh"
 
 PASSED=0
 FAILED=0
@@ -133,8 +133,8 @@ fi
 echo ""
 echo "--- Class Management ---"
 
-# Test: List classes
-RESULT=$(crm_api_curl GET "/classes")
+# Test: List classes (the information answer carries the design)
+RESULT=$(crm_api_curl GET "/information")
 if echo "$RESULT" | grep -q '"classes":\['; then
     pass "List classes"
 else
@@ -175,7 +175,7 @@ else
 fi
 
 # Test: List fields
-RESULT=$(crm_api_curl GET "/classes/lead/fields")
+RESULT=$(crm_api_curl GET "/information")
 if echo "$RESULT" | grep -q "\"$FIELD_ID\""; then
     pass "List fields"
 else
@@ -199,7 +199,7 @@ else
 fi
 
 # Test: List options
-RESULT=$(crm_api_curl GET "/classes/lead/fields/$FIELD_ID/options")
+RESULT=$(crm_api_curl GET "/information")
 if echo "$RESULT" | grep -q '"website"' && echo "$RESULT" | grep -q '"referral"'; then
     pass "List field options"
 else
@@ -230,8 +230,8 @@ else
 fi
 
 # Test: Get hierarchy
-RESULT=$(crm_api_curl GET "/classes/lead/hierarchy")
-if echo "$RESULT" | grep -q '"parents"'; then
+RESULT=$(crm_api_curl GET "/information")
+if echo "$RESULT" | grep -q '"hierarchy"'; then
     pass "Get hierarchy"
 else
     fail "Get hierarchy" "$RESULT"
@@ -309,12 +309,12 @@ else
     fail "Verify field value" "$RESULT"
 fi
 
-# Test: Set multiple values (bulk)
-RESULT=$(crm_api_curl POST "/objects/$OBJECT_ID/values" -H "Content-Type: application/json" -d '{"domain":"acme.io","name":"Acme Corp Updated"}')
+# Test: Set a second value
+RESULT=$(crm_api_curl POST "/objects/$OBJECT_ID/values/domain" -H "Content-Type: application/json" -d '{"value":"acme.io"}')
 if echo "$RESULT" | grep -q '"success":true'; then
-    pass "Set multiple values"
+    pass "Set a second value"
 else
-    fail "Set multiple values" "$RESULT"
+    fail "Set a second value" "$RESULT"
 fi
 
 # ============================================================================
@@ -442,7 +442,7 @@ echo ""
 echo "--- View Management ---"
 
 # Test: List views
-RESULT=$(crm_api_curl GET "/views")
+RESULT=$(crm_api_curl GET "/information")
 if echo "$RESULT" | grep -q '"views":\['; then
     pass "List views"
 else

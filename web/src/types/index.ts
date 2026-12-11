@@ -34,8 +34,8 @@ export type CrmField = EntityField
 export type FieldOption = EntityFieldOption
 export type CrmView = EntityView
 
-// The list endpoint emits a Crm; -/info adds the two fields only the detail
-// load knows.
+// The list endpoint emits a Crm; -/information adds the two fields only the
+// detail load knows.
 export interface CrmDetails {
   crm: Crm & {
     // 0 while a freshly-subscribed CRM's bulk content is still arriving over
