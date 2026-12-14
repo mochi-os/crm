@@ -1189,8 +1189,17 @@ def database_upgrade(version):
 		# them on.
 		if "show" not in [c["name"] for c in mochi.db.table("views")]:
 			mochi.db.execute("alter table views add column show text not null default ''")
+	if version == 18:
+		# When each identity was last sent the whole CRM and last renamed in
+		# its roster (event_subscribe), apart from the subscriber row an
+		# unsubscribe deletes, so leaving and joining again resets neither
+		# window. The times the subscriber rows held carry over.
+		mochi.db.execute("create table if not exists pacing ( crm text not null, id text not null, sent integer not null default 0, named integer not null default 0, primary key ( crm, id ) )")
+		if "sent" in [c["name"] for c in mochi.db.table("subscribers")]:
+			mochi.db.execute("insert or ignore into pacing ( crm, id, sent ) select crm, id, sent from subscribers where sent>0")
+			mochi.db.execute("alter table subscribers drop column sent")
 
-# Create database with all 18 tables
+# Create database with all 19 tables
 def database_create():
 	# 1. crms - the container, a Mochi entity
 	mochi.db.execute("""create table if not exists crms (
@@ -1218,10 +1227,12 @@ def database_create():
 		id text not null,
 		name text not null default '',
 		subscribed integer not null,
-		sent integer not null default 0,
 		primary key (crm, id)
 	)""")
 	mochi.db.execute("create index if not exists subscribers_id on subscribers(id)")
+	# When each identity was last sent the whole CRM and last renamed in its
+	# roster, which an unsubscribe leaves in place (event_subscribe)
+	mochi.db.execute("create table if not exists pacing ( crm text not null, id text not null, sent integer not null default 0, named integer not null default 0, primary key ( crm, id ) )")
 
 	# 3. classes - object classes (Task, Sub-item, Pull Request, etc.)
 	mochi.db.execute("""create table if not exists classes (
@@ -3188,6 +3199,7 @@ def purge_crm(crm_id):
 	handle.execute("delete from hierarchy where crm=?", crm_id)
 	handle.execute("delete from classes where crm=?", crm_id)
 	handle.execute("delete from subscribers where crm=?", crm_id)
+	handle.execute("delete from pacing where crm=?", crm_id)
 	handle.execute("delete from chunks where crm=?", crm_id)
 	handle.execute("delete from crms where id=?", crm_id)
 	handle.commit()
@@ -8095,29 +8107,50 @@ def event_subscribe(e):
 		return
 
 	now = mochi.time.now()
-	existing = mochi.db.row("select name, sent from subscribers where crm=? and id=?", crm_id, subscriber_id)
-	row_merge("subscribers", ["crm", "id"], {"crm": crm_id, "id": subscriber_id, "name": name, "subscribed": now})
+	# When this identity was last sent the CRM and last renamed in the roster,
+	# kept where an unsubscribe does not reach, so leaving and joining again
+	# resets neither window. Rows past both windows bound nothing, and each
+	# subscribe clears them.
+	mochi.db.execute("delete from pacing where sent<? and named<?", now - snapshot_seconds, now - snapshot_seconds)
+	paced = mochi.db.row("select sent, named from pacing where crm=? and id=?", crm_id, subscriber_id)
+	sent = paced["sent"] if paced else 0
+	named = paced["named"] if paced else 0
+	existing = mochi.db.row("select name from subscribers where crm=? and id=?", crm_id, subscriber_id)
+	# A new member is stored and the roster told at once. A new name for a
+	# member already held waits out snapshot_seconds from when the roster was
+	# last told of them: each costs a broadcast to every member, and an
+	# identity alternating two names would spend the owner's broadcast budget,
+	# refusing every change the owner's CRMs make. The next subscribe after
+	# the window, and every schema pull, carry the current name. A subscribe
+	# that changes nothing writes nothing.
+	joined = not existing
+	renamed = existing and existing["name"] != name and now - named >= snapshot_seconds
+	snapshot = now - sent >= snapshot_seconds
+	if joined:
+		row_merge("subscribers", ["crm", "id"], {"crm": crm_id, "id": subscriber_id, "name": name, "subscribed": now})
+	elif renamed:
+		row_set("subscribers", "crm=? and id=?", [crm_id, subscriber_id], {"name": name})
+	if joined or renamed or snapshot:
+		row_merge("pacing", ["crm", "id"], {"crm": crm_id, "id": subscriber_id, "sent": now if snapshot else sent, "named": now if joined or renamed else named})
 	# Record them for replay now rather than waiting for the next broadcast to
 	# do it, so a gap opening before that can still be healed.
 	mochi.broadcast.subscriber.add(crm_id, subscriber_id)
 
-	# Update crm timestamp
-	row_set("crms", "id=?", [crm_id], {"updated": now})
-	# Send websocket notification for real-time UI updates
-	fingerprint = mochi.entity.fingerprint(crm_id)
-	if fingerprint:
-		mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
-
-	# The members' copies of the roster learn of a new member, or a new name.
-	if not existing or existing["name"] != name:
+	if joined or renamed:
+		# Update crm timestamp
+		row_set("crms", "id=?", [crm_id], {"updated": now})
+		# Send websocket notification for real-time UI updates
+		fingerprint = mochi.entity.fingerprint(crm_id)
+		if fingerprint:
+			mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
+		# The members' copies of the roster learn of a new member, or a new name.
 		broadcast_event(crm_id, "member/add", {"crm": crm_id, "id": subscriber_id, "name": name})
 
-	# Sync all existing crm data to a new subscriber, or to one not sent it
-	# within snapshot_seconds; the subscriber's own pull fills its replica
-	# meanwhile (action_subscribe).
-	if not existing or now - (existing["sent"] or 0) >= snapshot_seconds:
+	# Sync all existing crm data to a subscriber not sent it within
+	# snapshot_seconds; the subscriber's own pull fills its replica meanwhile
+	# (action_subscribe).
+	if snapshot:
 		send_crm_data(crm_id, [subscriber_id])
-		row_set("subscribers", "crm=? and id=?", [crm_id, subscriber_id], {"sent": now})
 
 # Handle unsubscribe event from a remote user. The owner's own identity anchors
 # the CRM (get_owner_identity) and is never a member that leaves. What a member
