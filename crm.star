@@ -312,9 +312,8 @@ def registration_send(server, headers, content):
 # subscriber failed the view check. Within a transaction (handle) the
 # subscribers are read through it, and dropping one that failed is left to the
 # caller once it commits (events_commit), since that writes and sends. There
-# the event goes out when the transaction commits, where core can send it then,
-# so a change rolled back after a refusal sends none of its events; an older
-# core sends it at once.
+# the event goes out when the transaction commits, so a change rolled back
+# after a refusal sends none of its events.
 def broadcast_event(crm_id, event, data, exclude=None, handle=None):
 	if not crm_id:
 		return False
@@ -325,7 +324,7 @@ def broadcast_event(crm_id, event, data, exclude=None, handle=None):
 	if members == None:
 		return False
 	ids = [m["id"] for m in members if m["id"] not in suspended]
-	if handle and hasattr(handle, "broadcast"):
+	if handle:
 		handle.broadcast(crm_id, crm_id, ids, "crm", event, data, exclude or "")
 	else:
 		mochi.broadcast.send(crm_id, crm_id, ids, "crm", event, data, exclude or "")
@@ -1679,28 +1678,15 @@ def text_length(text):
 
 # text_cut(text, length) -> text cut to at most length characters, never
 # inside one: a Starlark slice counts bytes, and in any script but Latin ends
-# inside a character, which every surface then shows as a replacement mark. A
-# core before mochi.text.cut takes the first length code points, which lie
-# within the first four times as many bytes.
+# inside a character, which every surface then shows as a replacement mark.
 def text_cut(text, length):
-	if hasattr(mochi.text, "cut"):
-		return mochi.text.cut(text, length)
-	return "".join(list(text[:4 * length].codepoints())[:length])
+	return mochi.text.cut(text, length)
 
-# user_language(a) -> the user's BCP 47 language tag, lower-cased, as core
-# resolves its own labels: the chosen language, else, for a user on automatic
-# detection ("auto" or none chosen), the one their interface last used, else
-# "en". A template written in another language stays in it for good.
-def user_language(a):
-	if hasattr(mochi.app, "language"):
-		return mochi.app.language()
-	if not a.user:
-		return "en"
-	for name in ["language", "last_language"]:
-		value = str(a.user.preference.get(name) or "").strip().lower()
-		if value and value != "auto":
-			return value
-	return "en"
+# user_language() -> the user's BCP 47 language tag, lower-cased, as core
+# resolves its own labels (mochi.app.language). A template written in another
+# language stays in it for good.
+def user_language():
+	return mochi.app.language()
 
 # Strip the trailing hyphen-separated subtag. Mirrors core's strip_subtag.
 def strip_subtag(lang):
@@ -2181,7 +2167,7 @@ def action_design_import(a):
 	data_str = a.input("data")
 	template_id = a.input("template") or ""
 	template_version = safe_int(a.input("version"))
-	lang = user_language(a)
+	lang = user_language()
 
 	if data_str and len(data_str) > 1000000:
 		a.error.label(400, "errors.design_data_too_large")
@@ -2514,14 +2500,14 @@ def import_attachment_stage(archive, att):
 		return attachment_unpack(archive, att["entry"], att["name"], att.get("content_type") or "", att["size"])
 	return attachment_stage(att["name"], att["data"], att.get("content_type") or "")
 
-# storage_remaining() -> the bytes left to the account to store, or None from a
-# core that cannot say. Development value "storage/remaining" sets it, so a
-# flow holds an import to a quota no account here is near.
+# storage_remaining() -> the bytes left to the account to store. Development
+# value "storage/remaining" sets it, so a flow holds an import to a quota no
+# account here is near.
 def storage_remaining():
 	remaining = development("storage/remaining", -1)
 	if remaining >= 0:
 		return remaining
-	return mochi.file.remaining() if hasattr(mochi.file, "remaining") else None
+	return mochi.file.remaining()
 
 # import_attachment_size(att) -> the bytes one imported attachment's file takes:
 # the size import_check settled for its archive entry, or a format 2 file's
@@ -2812,18 +2798,15 @@ def action_data_import(a):
 		return
 
 	# The attachments' files, against the storage left to the account they go
-	# to: a store the quota refuses part-way would end the handler. A core
-	# before mochi.file.remaining leaves that to the store.
-	remaining = storage_remaining()
-	if remaining != None:
-		needed = 0
-		for o in objects:
-			for container in (o.get("comments") or []) + [o]:
-				for att in container.get("attachments") or []:
-					needed += import_attachment_size(att)
-		if needed > remaining:
-			import_refuse(a, archive, [], (413, "errors.import_storage_full", {}))
-			return
+	# to: a store the quota refuses part-way would end the handler.
+	needed = 0
+	for o in objects:
+		for container in (o.get("comments") or []) + [o]:
+			for att in container.get("attachments") or []:
+				needed += import_attachment_size(att)
+	if needed > storage_remaining():
+		import_refuse(a, archive, [], (413, "errors.import_storage_full", {}))
+		return
 
 	# Every attachment's file goes down first, each held to its size; one that
 	# does not arrive whole refuses the import, and the files staged before it
@@ -2857,7 +2840,7 @@ def action_data_import(a):
 	# the import cannot mint a key the import also writes; the objects append
 	# below the crm-wide maximum key, in file order (see rank_after_all). Every
 	# read and write until the commit goes through the handle.
-	lang = user_language(a)
+	lang = user_language()
 	handle = mochi.db.transaction()
 	if design != None:
 		design_replace(crm_id, design, lang, "", handle)
@@ -3007,7 +2990,7 @@ def action_crm_create(a):
 		return
 
 	# Load CRM template version
-	lang = user_language(a)
+	lang = user_language()
 	templates = get_templates(lang)
 	tmpl_version = templates.get("crm", {}).get("version", 1)
 
@@ -3209,8 +3192,6 @@ def action_crm_update(a):
 
 	return {"data": {"success": True}}
 
-# Force a fresh schema pull from the owner on demand; the event handlers
-# self-heal through request_resync on the next bad event.
 # Remove every local row of a CRM with physical deletes, not tombstones: this is
 # per-host housekeeping for unsubscribe, owner delete and the owner's deleted
 # notice, and a tombstone would make a later re-subscribe skip the row. Children
@@ -3388,18 +3369,9 @@ def access_ceiling(subject, resource, level, granter):
 		rules = {"*": False}
 	else:
 		rules = {op: op in included for op in ACCESS_LEVELS}
-	# In one write where core offers it, so a failure part way cannot leave the
-	# subject with some of its rules or none.
-	if hasattr(mochi.access, "replace"):
-		mochi.access.replace(subject, resource, rules, granter)
-		return
-	for op in ACCESS_LEVELS + ["*"]:
-		mochi.access.revoke(subject, resource, op)
-	for op, grant in rules.items():
-		if grant:
-			mochi.access.allow(subject, resource, op, granter)
-		else:
-			mochi.access.deny(subject, resource, op, granter)
+	# In one write, so a failure part way cannot leave the subject with some of
+	# its rules or none.
+	mochi.access.replace(subject, resource, rules, granter)
 
 # access_veto(resource): give each group whose rules on resource allow nothing
 # the single "*" deny a group's "No access" is (access_ceiling).
@@ -6479,7 +6451,7 @@ def action_recommendations(a):
 		existing_ids.add(row["id"])
 
 	# Recommendations from the service, cached for an hour
-	items = recommendation_list("crm", user_language(a))
+	items = recommendation_list("crm", user_language())
 	if items == None:
 		return {"data": {"crms": []}}
 
@@ -6507,7 +6479,7 @@ def action_recommendations(a):
 # List the built-in crm templates (from app assets) for the create-crm and
 # design-import pickers.
 def action_templates(a):
-	templates = get_templates(user_language(a))
+	templates = get_templates(user_language())
 	return {"data": {"templates": templates.values()}}
 
 # Produce a mochi://<server-peer>/<crm> share link for a CRM the caller owns.
@@ -6824,9 +6796,9 @@ SCHEMA_BATCH = 200
 # "schema/wait" (SCHEMA_*), "resync/throttle" (RESYNC_THROTTLE), "sync/chunk"
 # (SYNC_CHUNK), "ranks/spread" and "ranks/chunk" (RANK_*), "imports/maximum"
 # (IMPORT_MAXIMUM), and the fault points described where they are read, each
-# inert unless set. default everywhere else, and on a core from before it.
+# inert unless set. default everywhere else.
 def development(name, default):
-	return mochi.development.value(name, default) if hasattr(mochi, "development") else default
+	return mochi.development.value(name, default)
 
 # development_hold(name): wait the seconds a test sets for name before going
 # on, so a flow holds a race open at that point; at once where none is set.
@@ -9616,6 +9588,10 @@ REQUEST_LEVELS = {
 	"view/reorder": "design",
 }
 
+# The keys of a forwarded action's params that name a row, each text or absent
+# (event_request).
+REQUEST_IDENTIFIERS = ("crm", "object", "parent", "target", "comment", "attachment", "class", "field", "option", "view")
+
 # Handle incoming request from a subscriber
 def event_request(e):
 	requester = e.header("from")
@@ -9630,6 +9606,13 @@ def event_request(e):
 	if type(params) != "dict" or type(action) != "string":
 		e.stream.write({"error": "errors.invalid_data", "code": 400})
 		return
+	# Every key naming a row is text or absent, judged once here for every
+	# helper: core refuses a list bound beside other parameters, so a peer's
+	# array would end the handler with an error rather than a refusal.
+	for key in REQUEST_IDENTIFIERS:
+		if params.get(key) != None and type(params.get(key)) != "string":
+			e.stream.write({"error": "errors.invalid_value", "code": 400})
+			return
 	# Authorship and ownership are governed by the authenticated P2P sender, not
 	# a content-supplied id: a content "_user" is spoofable and would let a peer
 	# edit or delete the comments of another user.
@@ -9809,16 +9792,9 @@ def do_object_create(crm_id, crm, params, user_id):
 	obj_class = params.get("class")
 	if not obj_class:
 		return {"error": "errors.class_is_required", "code": 400}
-	# A forwarded create's params are a member's JSON: a class or a parent
-	# that is not text is refused before either is bound or judged, as
-	# do_object_update and do_object_move refuse a parent.
-	if type(obj_class) != "string":
-		return {"error": "errors.invalid_class", "code": 400}
 	parent = params.get("parent")
 	if parent == None:
 		parent = ""
-	if type(parent) != "string":
-		return {"error": "errors.invalid_value", "code": 400}
 	class_row = mochi.db.row("select id from classes where crm=? and id=?", crm_id, obj_class)
 	if not class_row:
 		return {"error": "errors.invalid_class", "code": 400}
@@ -9901,13 +9877,9 @@ def do_object_update(crm_id, crm, params, user_id):
 	if not row:
 		return {"error": "errors.object_not_found", "code": 404}
 	new_class = params.get("class")
-	if new_class and type(new_class) != "string":
-		return {"error": "errors.invalid_value", "code": 400}
 	if new_class and new_class != row["class"] and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, new_class):
 		return {"error": "errors.class_not_found", "code": 404}
 	parent = params.get("parent")
-	if parent != None and type(parent) != "string":
-		return {"error": "errors.invalid_value", "code": 400}
 	answer = object_update(crm_id, row, parent, new_class, user_id)
 	if answer.get("error"):
 		return answer
@@ -9957,8 +9929,6 @@ def do_object_move(crm_id, crm, params, user_id):
 		return {"error": "errors.invalid_value", "code": 400}
 	# The HTTP twin's parent and place among its children in one move.
 	parent = params.get("parent")
-	if parent != None and type(parent) != "string":
-		return {"error": "errors.invalid_value", "code": 400}
 	if parent != None and params.get("promote", "") == "true":
 		return {"error": "errors.invalid_value", "code": 400}
 	# The subscriber that asked for the move writes what the answer names, and
@@ -10248,7 +10218,7 @@ def do_attachment_delete(crm_id, crm, params, user_id):
 	object_id = params.get("object")
 	if not attachment_id:
 		return {"error": "errors.attachment_id_required", "code": 400}
-	if type(object_id) != "string" or not object_id:
+	if not object_id:
 		return {"error": "errors.object_id_required", "code": 400}
 	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 		return {"error": "errors.object_not_found", "code": 404}
@@ -10279,7 +10249,7 @@ def do_attachment_delete(crm_id, crm, params, user_id):
 # upload's do.
 def do_attachment_copy(crm_id, crm, params, user_id):
 	object_id = params.get("object")
-	if type(object_id) != "string" or not object_id:
+	if not object_id:
 		return {"error": "errors.object_id_required", "code": 400}
 	if not mochi.db.exists("select 1 from objects where id=? and crm=?", object_id, crm_id):
 		return {"error": "errors.object_not_found", "code": 404}
@@ -10336,7 +10306,7 @@ def do_class_create(crm_id, crm, params):
 
 def do_class_update(crm_id, crm, params):
 	class_id = params.get("class")
-	if type(class_id) != "string" or not class_id:
+	if not class_id:
 		return {"error": "errors.type_id_required", "code": 400}
 	class_row = mochi.db.row("select * from classes where crm=? and id=?", crm_id, class_id)
 	if not class_row:
@@ -10600,7 +10570,7 @@ def field_identifier(field_id, value):
 def do_field_update(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
-	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
+	if not class_id or not field_id:
 		return {"error": "errors.type_and_field_id_required", "code": 400}
 	updates, refusal = field_updates(params)
 	if refusal:
@@ -10631,7 +10601,7 @@ def do_field_update(crm_id, crm, params):
 def do_field_delete(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
-	if type(class_id) != "string" or not class_id or type(field_id) != "string" or not field_id:
+	if not class_id or not field_id:
 		return {"error": "errors.type_and_field_id_required", "code": 400}
 	handle = mochi.db.transaction()
 	field_remove(crm_id, class_id, field_id, handle)
@@ -10696,7 +10666,7 @@ def do_option_update(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
 	option_id = params.get("option")
-	if not text(class_id) or not text(field_id) or not text(option_id):
+	if not class_id or not field_id or not option_id:
 		return {"error": "errors.option_id_required", "code": 400}
 	option_row = mochi.db.row("select * from options where crm=? and class=? and field=? and id=?", crm_id, class_id, field_id, option_id)
 	if not option_row:
@@ -10741,7 +10711,7 @@ def do_option_delete(crm_id, crm, params):
 	class_id = params.get("class")
 	field_id = params.get("field")
 	option_id = params.get("option")
-	if not text(class_id) or not text(field_id) or not text(option_id):
+	if not class_id or not field_id or not option_id:
 		return {"error": "errors.option_id_required", "code": 400}
 	if mochi.db.exists("select 1 from \"values\" v join objects o on o.id=v.object where o.crm=? and o.class=? and v.field=? and v.value=?", crm_id, class_id, field_id, option_id):
 		return {"error": "errors.option_in_use", "code": 409}
@@ -10878,7 +10848,7 @@ def view_lists(crm_id, view_id, fields, classes, handle):
 # An empty name, type or direction leaves the one the view has.
 def do_view_update(crm_id, crm, params):
 	view_id = params.get("view")
-	if type(view_id) != "string" or not view_id:
+	if not view_id:
 		return {"error": "errors.view_id_required", "code": 400}
 	if not mochi.db.exists("select 1 from views where crm=? and id=?", crm_id, view_id):
 		return {"error": "errors.view_not_found", "code": 404}
@@ -10909,7 +10879,7 @@ def do_view_update(crm_id, crm, params):
 
 def do_view_delete(crm_id, crm, params):
 	view_id = params.get("view")
-	if type(view_id) != "string" or not view_id:
+	if not view_id:
 		return {"error": "errors.view_id_required", "code": 400}
 	count = mochi.db.row("select count(*) as cnt from views where crm=?", crm_id)
 	if count and count["cnt"] <= 1:
