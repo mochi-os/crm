@@ -275,13 +275,14 @@ def notifications_forget(ids):
 # object_url(crm_id, object_id="") -> the address of an item of a CRM, of the
 # CRM where no item is named, or of the app where the CRM has no fingerprint.
 # The path the app is served on is its manifest's and the user's
-# (mochi.app.url), not a literal.
+# (mochi.app.url), not a literal. An item is named only by an id in the shape
+# mochi.uid() mints, so no caller can hand the address a path of its own.
 def object_url(crm_id, object_id=""):
 	prefix = "/" + mochi.app.url()
 	fp = mochi.entity.fingerprint(crm_id)
 	if not fp:
 		return prefix
-	return prefix + "/" + fp + ("/" + object_id if object_id else "")
+	return prefix + "/" + fp + ("/" + object_id if identifier(object_id) else "")
 
 # Helper to create P2P message headers
 def p2p_headers(from_id, to_id, event):
@@ -398,7 +399,7 @@ def subscribers_revalidate(crm_id):
 	if removed:
 		row_set("crms", "id=?", [crm_id], {"updated": mochi.time.now()})
 		for id in removed:
-			broadcast_event(crm_id, "member/remove", {"crm": crm_id, "id": id})
+			roster_change(crm_id, id)
 		fingerprint = mochi.entity.fingerprint(crm_id)
 		if fingerprint:
 			mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
@@ -424,7 +425,54 @@ def subscriber_drop(entity):
 		if get_owner_identity(row["crm"]) == entity:
 			continue
 		subscriber_remove(row["crm"], entity)
-		broadcast_event(row["crm"], "member/remove", {"crm": row["crm"], "id": entity})
+		roster_change(row["crm"], entity)
+
+# The seconds a CRM's members wait, after one roster broadcast, before the next
+# (roster_change); and the most members one names, the rest left for the next.
+# Each broadcast is one send to every member, so a member leaving and joining
+# over and over, or identities minted to subscribe once each, cost the owner
+# one fan-out a window however many there are.
+ROSTER_WAIT = 60
+ROSTER_LIMIT = 500
+
+# roster_change(crm_id, member): member joined, was renamed in or left the
+# roster of a CRM this user owns. The other members hear of it in one
+# member/roster broadcast (roster_send): at once where none went within the
+# last ROSTER_WAIT seconds, else when that window ends, together with every
+# change made meanwhile. Members also take the whole roster on every schema
+# pull and sync batch.
+def roster_change(crm_id, member):
+	mochi.db.execute("insert or ignore into roster ( crm, id ) values ( ?, ? )", crm_id, member)
+	if not schema_pending(crm_id, "schedule_roster"):
+		roster_send(crm_id)
+
+# roster_send(crm_id): tell a CRM's members of the roster changes held for it,
+# each member named once as the roster now stands (added with their name, or
+# removed), and hold the next broadcast back for ROSTER_WAIT seconds.
+def roster_send(crm_id):
+	if not mochi.db.exists("select 1 from crms where id=? and owner=1", crm_id):
+		mochi.db.execute("delete from roster where crm=?", crm_id)
+		return
+	members = [row["id"] for row in mochi.db.rows("select id from roster where crm=? limit ?", crm_id, ROSTER_LIMIT) or []]
+	if not members:
+		return
+	marks = ", ".join(["?"] * len(members))
+	mochi.db.execute("delete from roster where crm=? and id in (" + marks + ")", [crm_id] + members)
+	names = {row["id"]: row["name"] for row in mochi.db.rows("select id, name from subscribers where crm=? and id in (" + marks + ")", [crm_id] + members) or []}
+	added = [{"id": member, "name": names[member]} for member in members if member in names]
+	removed = [member for member in members if member not in names]
+	broadcast_event(crm_id, "member/roster", {"crm": crm_id, "added": added, "removed": removed})
+	mochi.schedule.after("schedule_roster", {"crm": crm_id}, development("roster/wait", ROSTER_WAIT))
+
+# schedule_roster(e): the end of a roster broadcast's window, which sends the
+# changes held meanwhile, if any, and opens another window after them.
+def schedule_roster(e):
+	if e.source != "schedule":
+		return
+	crm_id = e.data.get("crm", "")
+	if not mochi.text.valid(crm_id, "entity"):
+		return
+	roster_send(crm_id)
 
 # error_message_timeout: core calls this when a fan-out to a subscriber aged
 # out undelivered. Remove them only when the directory shows no host left
@@ -1198,8 +1246,13 @@ def database_upgrade(version):
 		if "sent" in [c["name"] for c in mochi.db.table("subscribers")]:
 			mochi.db.execute("insert or ignore into pacing ( crm, id, sent ) select crm, id, sent from subscribers where sent>0")
 			mochi.db.execute("alter table subscribers drop column sent")
+	if version == 19:
+		# The members whose place in an owned CRM's roster changed since its
+		# members were last told, so one member/roster broadcast a window
+		# carries them all (roster_change).
+		mochi.db.execute("create table if not exists roster ( crm text not null, id text not null, primary key ( crm, id ) )")
 
-# Create database with all 19 tables
+# Create database with all its tables
 def database_create():
 	# 1. crms - the container, a Mochi entity
 	mochi.db.execute("""create table if not exists crms (
@@ -1233,6 +1286,9 @@ def database_create():
 	# When each identity was last sent the whole CRM and last renamed in its
 	# roster, which an unsubscribe leaves in place (event_subscribe)
 	mochi.db.execute("create table if not exists pacing ( crm text not null, id text not null, sent integer not null default 0, named integer not null default 0, primary key ( crm, id ) )")
+	# The members whose place in an owned CRM's roster changed since its
+	# members were last told (roster_change)
+	mochi.db.execute("create table if not exists roster ( crm text not null, id text not null, primary key ( crm, id ) )")
 
 	# 3. classes - object classes (Task, Sub-item, Pull Request, etc.)
 	mochi.db.execute("""create table if not exists classes (
@@ -3200,6 +3256,7 @@ def purge_crm(crm_id):
 	handle.execute("delete from classes where crm=?", crm_id)
 	handle.execute("delete from subscribers where crm=?", crm_id)
 	handle.execute("delete from pacing where crm=?", crm_id)
+	handle.execute("delete from roster where crm=?", crm_id)
 	handle.execute("delete from chunks where crm=?", crm_id)
 	handle.execute("delete from crms where id=?", crm_id)
 	handle.commit()
@@ -6993,6 +7050,16 @@ def event_schema(e):
 	crm_id = e.header("to")
 	# Development value "hold/part": the seconds the owner takes over a part.
 	development_hold("hold/part")
+	# A schema request is addressed to an entity, not vouched for by core, so
+	# who asks and what they name are checked before the write lock below is
+	# taken: a peer with no access must not queue among the owner's writers.
+	if not mochi.db.exists("select 1 from crms where id=? and owner=1", crm_id):
+		e.stream.write({"error": "errors.crm_not_found"})
+		return
+	requester = e.header("from")
+	if not requester or not check_crm_access(requester, crm_id, "view"):
+		e.stream.write({"error": "errors.access_denied"})
+		return
 	# A change's events go out before its transaction commits (events_commit),
 	# so a pull one of them set going can arrive while it is still open. Taking
 	# the write lock, which it holds until then, waits for it, so what is read
@@ -7005,11 +7072,6 @@ def event_schema(e):
 	crm = mochi.db.row("select id, name, description from crms where id=? and owner=1", crm_id)
 	if not crm:
 		e.stream.write({"error": "errors.crm_not_found"})
-		return
-
-	requester = e.header("from")
-	if not check_crm_access(requester, crm_id, "view"):
-		e.stream.write({"error": "errors.access_denied"})
 		return
 
 	# CRM row first so subscribers can reconcile metadata (name /
@@ -7265,13 +7327,13 @@ def schema_keep(crm_id, survivors, held, pull):
 		condition, arguments = schema_permit(crm_id, pull["id"])
 		for start in range(0, len(rows), SCHEMA_BATCH):
 			batch = rows[start:start + SCHEMA_BATCH]
-			mochi.db.execute("insert or ignore into holdings (crm, pull, list, key) select ?, ?, column1, column2 from (values " + ", ".join(["(?, ?)"] * len(batch)) + ") where " + condition, crm_id, pull["id"], [value for row in batch for value in row], arguments)
+			mochi.db.execute("insert or ignore into holdings (crm, pull, list, key) select ?, ?, column1, column2 from (values " + ", ".join(["(?, ?)"] * len(batch)) + ") where " + condition, [crm_id, pull["id"]] + [value for row in batch for value in row] + arguments)
 		return
 	for name in SCHEMA_HELD:
 		keys = [json.encode(key) for key in named[name]]
 		for start in range(0, len(keys), SCHEMA_BATCH):
 			batch = keys[start:start + SCHEMA_BATCH]
-			mochi.db.execute("delete from holdings where crm=? and pull=? and list=? and key in (" + ", ".join(["?"] * len(batch)) + ")", crm_id, pull["id"], name, batch)
+			mochi.db.execute("delete from holdings where crm=? and pull=? and list=? and key in (" + ", ".join(["?"] * len(batch)) + ")", [crm_id, pull["id"], name] + batch)
 
 # schema_kept(crm_id, pull) -> what a pull's continuations left it to prune,
 # shaped as schema_holdings shapes it: nothing, once a live event cancelled the
@@ -8143,8 +8205,9 @@ def event_subscribe(e):
 		fingerprint = mochi.entity.fingerprint(crm_id)
 		if fingerprint:
 			mochi.websocket.write(fingerprint, {"type": "crm/update", "crm": crm_id})
-		# The members' copies of the roster learn of a new member, or a new name.
-		broadcast_event(crm_id, "member/add", {"crm": crm_id, "id": subscriber_id, "name": name})
+		# The members' copies of the roster learn of a new member, or a new
+		# name, in the window's one roster broadcast.
+		roster_change(crm_id, subscriber_id)
 
 	# Sync all existing crm data to a subscriber not sent it within
 	# snapshot_seconds; the subscriber's own pull fills its replica meanwhile
@@ -8173,7 +8236,7 @@ def event_unsubscribe(e):
 		return
 	# Update crm timestamp
 	row_set("crms", "id=?", [crm_id], {"updated": mochi.time.now()})
-	broadcast_event(crm_id, "member/remove", {"crm": crm_id, "id": subscriber_id})
+	roster_change(crm_id, subscriber_id)
 	# Send websocket notification
 	fingerprint = mochi.entity.fingerprint(crm_id)
 	if fingerprint:
@@ -8539,6 +8602,22 @@ def event_member_remove(e):
 	if fp:
 		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
 
+# The owner's roster changes of one window (roster_send): members who joined or
+# were renamed, with their names, and members who left or lost access.
+def event_member_roster(e):
+	crm_id = verify_subscription(e)
+	if not crm_id:
+		return
+	for member in sequence(e.content("added"))[:ROSTER_LIMIT]:
+		if type(member) == "dict":
+			member_store(crm_id, member.get("id"), member.get("name"))
+	for member in sequence(e.content("removed"))[:ROSTER_LIMIT]:
+		if type(member) == "string" and mochi.text.valid(member, "entity"):
+			row_remove("subscribers", "crm=? and id=?", [crm_id, member])
+	fp = mochi.entity.fingerprint(crm_id)
+	if fp:
+		mochi.websocket.write(fp, {"type": "crm/update", "crm": crm_id})
+
 # Object created
 def event_object_create(e):
 	crm_id = verify_subscription(e)
@@ -8595,7 +8674,7 @@ def event_object_update(e):
 	if not crm_id:
 		return
 	object_id = e.content("id")
-	if not object_id:
+	if not identifier(object_id):
 		return
 
 	# Skip when the object isn't local yet — the UPDATE would silently
@@ -8628,13 +8707,18 @@ def event_object_update(e):
 
 	# A class not held here yet, from a class event that has not landed, would
 	# fail the write's foreign key and lose the update; the resync brings both.
+	# So does a class or a parent that is not text: bound, it would abort the
+	# handler, or row_set would write nothing of the update.
 	class_id = e.content("class")
-	if class_id and not mochi.db.exists("select 1 from classes where crm=? and id=?", crm_id, class_id):
+	parent = e.content("parent")
+	if (class_id != None and type(class_id) != "string") or (parent != None and type(parent) != "string"):
+		request_resync(crm_id)
+		return
+	if class_id and not schema_class(crm_id, class_id):
 		request_resync(crm_id)
 		return
 	# No rank: an owner sends a move's keys in object/ranks, which checks each,
 	# and no owner since that event's introduction has sent one here.
-	parent = e.content("parent")
 	updates = {"updated": incoming if incoming else now}
 	if class_id:
 		updates["class"] = class_id
@@ -9725,10 +9809,19 @@ def do_object_create(crm_id, crm, params, user_id):
 	obj_class = params.get("class")
 	if not obj_class:
 		return {"error": "errors.class_is_required", "code": 400}
+	# A forwarded create's params are a member's JSON: a class or a parent
+	# that is not text is refused before either is bound or judged, as
+	# do_object_update and do_object_move refuse a parent.
+	if type(obj_class) != "string":
+		return {"error": "errors.invalid_class", "code": 400}
+	parent = params.get("parent")
+	if parent == None:
+		parent = ""
+	if type(parent) != "string":
+		return {"error": "errors.invalid_value", "code": 400}
 	class_row = mochi.db.row("select id from classes where crm=? and id=?", crm_id, obj_class)
 	if not class_row:
 		return {"error": "errors.invalid_class", "code": 400}
-	parent = params.get("parent", "")
 	title = params.get("title") or ""
 	if type(title) != "string":
 		return {"error": "errors.invalid_value", "code": 400}
