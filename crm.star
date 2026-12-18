@@ -622,9 +622,12 @@ def maybe_resubscribe(a, crm_id):
 # increment/decrement the header (base-62 counting -> logarithmic); only a true
 # between-insert bisects the fraction. ASCII-sorted alphabets, so SQLite BINARY
 # order == key order; non-numeric text in the INTEGER-affinity `rank` column
-# stays text, so no column rebuild. Only the owner mints keys, under the
-# database's write lock (rank_transaction). A move names the object it was
-# dropped beside and takes a key in the gap next to that object's across the
+# stays text, so no column rebuild. Only the owner mints keys, in a
+# mochi.db.transaction, which core begins holding the database's write lock: two
+# moves, or a move and a create, that read one gap at once would each mint the
+# key in it. Every read and write of the mint goes through that transaction,
+# since a statement outside it would wait on the lock it holds. A move names
+# the object it was dropped beside and takes a key in the gap next to that object's across the
 # whole CRM, so no other object holds it; every object that shares the
 # neighbour's key is first given one of its own. The keys a move writes go to
 # subscribers in one object/ranks event, applied as sent.
@@ -847,17 +850,6 @@ def rank_rebuild():
 	mochi.db.execute("alter table objects drop column legacy")
 	mochi.db.execute("create index if not exists objects_rank on objects(crm, rank)")
 
-# rank_transaction(object_id) -> an open transaction holding the database's
-# write lock, which a key is minted under: two moves, or a move and a create,
-# that read one gap at once would each mint the key in it. Its first statement
-# writes, so a second waits its turn there; one that read first could not write
-# once another had, and would fail. Every read and write of the mint goes
-# through it, since a statement outside it would wait on the lock it holds.
-def rank_transaction(object_id):
-	handle = mochi.db.transaction()
-	handle.execute("update objects set rank=rank where id=?", object_id)
-	return handle
-
 # version_take(versions, object_id, handle) -> the version object_id takes in the
 # change whose transaction handle is. An owner counts in an object's version
 # every change it makes to the object - its values, parent, class and key, a key
@@ -1027,8 +1019,7 @@ def rank_crowded(key):
 # one side does not widen the other, and both doubling while the spread is
 # still too long; a side stops at the CRM's end. Each key rewritten is added to
 # ranks, or replaces the one there for its object, with the object's version
-# raised for it (version_take). Runs in the move's transaction
-# (rank_transaction).
+# raised for it (version_take). Runs in the move's transaction.
 def rank_respread(crm_id, ranks, versions, handle):
 	longest = development("ranks/spread", RANK_SPREAD)
 	limit = longest // 2
@@ -4406,7 +4397,7 @@ def object_update(crm_id, row, parent, new_class, user_id):
 	versions = {}
 	if parent:
 		reparent_hold()
-	handle = rank_transaction(object_id)
+	handle = mochi.db.transaction()
 	row = handle.row("select id, class, parent from objects where id=? and crm=?", object_id, crm_id)
 	if not row:
 		handle.rollback()
@@ -4681,7 +4672,7 @@ def object_move(crm_id, row, move, user_id, notify=False):
 	events = []
 	if parent:
 		reparent_hold()
-	handle = rank_transaction(object_id)
+	handle = mochi.db.transaction()
 	versions = {}
 	row = handle.row("select id, class, parent from objects where id=? and crm=?", object_id, crm_id)
 	if not row:
@@ -9829,7 +9820,7 @@ def do_object_create(crm_id, crm, params, user_id):
 	# create waits before it takes the lock, so a flow changes the parent
 	# meanwhile.
 	development_hold("hold/create")
-	handle = rank_transaction(object_id)
+	handle = mochi.db.transaction()
 	problem = hierarchy_check(crm_id, obj_class, parent, handle)
 	if problem:
 		handle.rollback()
