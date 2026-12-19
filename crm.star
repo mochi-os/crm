@@ -627,10 +627,10 @@ def maybe_resubscribe(a, crm_id):
 # moves, or a move and a create, that read one gap at once would each mint the
 # key in it. Every read and write of the mint goes through that transaction,
 # since a statement outside it would wait on the lock it holds. A move names
-# the object it was dropped beside and takes a key in the gap next to that object's across the
-# whole CRM, so no other object holds it; every object that shares the
-# neighbour's key is first given one of its own. The keys a move writes go to
-# subscribers in one object/ranks event, applied as sent.
+# the object it was dropped beside and takes a key in the gap next to that
+# object's across the whole CRM, so no other object holds it; every object
+# that shares the neighbour's key is first given one of its own. The keys a
+# move writes go to subscribers in one object/ranks event, applied as sent.
 RANK_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 RANK_HEADERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 RANK_SMALLEST = "A00000000000000000000000000"  # 'A' + 26 zeros: smallest integer header
