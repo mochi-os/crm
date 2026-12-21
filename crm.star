@@ -5288,6 +5288,40 @@ def action_comment_create(a):
 		"children": [], "attachments": attachments,
 	}}
 
+# attachments_meta(attachments, now) -> the metadata of saved attachments as a
+# comment's event carries it.
+def attachments_meta(attachments, now):
+	return [{"id": att["id"], "name": att["name"], "size": att["size"], "content_type": att.get("type", ""), "rank": att.get("rank", 0), "created": att.get("created", now)} for att in attachments]
+
+# The most attachments one comment edit may name for removal.
+REMOVALS_MAXIMUM = 100
+
+# removals_input(value) -> the attachment ids a comment edit's "remove" names,
+# each once, from a JSON array or a list; [] where it names none, None where
+# it is not a list at all.
+def removals_input(value):
+	if value == None or value == "":
+		return []
+	if type(value) == "string":
+		value = json.decode(value, None)
+	if type(value) not in ("list", "tuple") or len(value) > REMOVALS_MAXIMUM:
+		return None
+	removals = []
+	for id in value:
+		if type(id) != "string":
+			return None
+		if id not in removals:
+			removals.append(id)
+	return removals
+
+# comment_attachment(comment_id, id) -> whether id names one of the comment's
+# own attachments.
+def comment_attachment(comment_id, id):
+	if not attachment_identifier(id):
+		return False
+	row = attachment_row(id)
+	return row != None and row.get("kind") == "comment" and row["object"] == comment_id
+
 def action_comment_update(a):
 
 	crm_id = resolve_crm(a)
@@ -5309,15 +5343,62 @@ def action_comment_update(a):
 	if params["content"] and check_length(params["content"], 50000):
 		a.error.label(400, "errors.content_too_long")
 		return
+	# The comment's attachments the edit drops; the files it adds come with the
+	# request, as a new comment's do.
+	removals = removals_input(a.input("remove"))
+	if removals == None:
+		a.error.label(400, "errors.invalid_data")
+		return
+	if removals:
+		params["remove"] = removals
 
 	if crm["owner"] != 1:
-		return forward_to_owner(a, crm_id, "comment/update", params)
+		return comment_update_submit(a, crm_id, params)
 
 	if not check_crm_access(a.user.identity.id, crm_id, "comment"):
 		a.error.label(403, "errors.access_denied")
 		return
 
-	return respond(a, do_comment_update(crm_id, crm, params, a.user.identity.id))
+	save = lambda comment_id: attachment_save(a, comment_id, kind="comment") or []  # attachment-ok: called by do_comment_update once the comment is bound to the crm and the caller is its author
+	return respond(a, do_comment_update(crm_id, crm, params, a.user.identity.id, save))
+
+# comment_update_submit(a, crm_id, params): a member's edit of their comment on
+# a crm another server owns. The edit is checked against the copy held here
+# first, so the files the request brings go to the owner only for an edit it
+# can take: they are saved here and pushed to the owner (as an upload onto an
+# object is), then the edit is forwarded.
+def comment_update_submit(a, crm_id, params):
+	object_id = params.get("object")
+	comment_id = params.get("comment")
+	content = params.get("content")
+	removals = params.get("remove") or []
+	comment = mochi.db.row("select c.author from comments c join objects o on c.object=o.id where c.id=? and c.object=? and o.crm=?", comment_id, object_id, crm_id) if comment_id and object_id else None
+	if not comment:
+		a.error.label(404, "errors.comment_not_found")
+		return
+	if comment["author"] != a.user.identity.id:
+		a.error.label(403, "errors.cannot_edit_others_comment")
+		return
+	if type(content) != "string" or not content.strip():
+		a.error.label(400, "errors.content_is_required")
+		return
+	for id in removals:
+		if not comment_attachment(comment_id, id):
+			a.error.label(404, "errors.attachment_not_found")
+			return
+	uploads = attachment_save(a, comment_id, kind="comment") or []  # attachment-ok: the caller's own comment on their replica; the owner gates the push below on the comment's author and the save is unwound if it refuses
+	if uploads and not attachment_push(crm_id, comment_id, uploads, a.user.identity.id):
+		for att in uploads:
+			attachment_delete(att["id"])  # attachment-ok: this request's own uploads, unwound
+		a.error.label(502, "errors.could_not_reach_crm_owner")
+		return
+	# The owner's comment/update brings the copy here to the edit, as it
+	# always has for the text.
+	result = forward_to_owner(a, crm_id, "comment/update", params)
+	if result == None:
+		for att in uploads:
+			attachment_delete(att["id"])  # attachment-ok: this request's own uploads, unwound
+	return result
 
 def action_comment_delete(a):
 
@@ -5431,12 +5512,25 @@ def event_attachment_push(e):
 		e.write({"status": "404"})
 		return
 	sender = e.header("from")
-	if not sender or not check_crm_access(sender, crm_id, "write"):
+	object_id = e.content("object")
+	if not sender:
 		e.write({"status": "403"})
 		return
-	object_id = e.content("object")
 	if type(object_id) != "string" or not object_id:
 		e.write({"status": "400"})
+		return
+	# Files a member adds to their own comment as they edit it
+	# (comment_update_submit): its author's, who may still comment. They are
+	# kept, not announced: the edit forwarded after them names them.
+	comment = mochi.db.row("select c.object, c.author from comments c join objects o on c.object=o.id where c.id=? and o.crm=?", object_id, crm_id)
+	if comment:
+		if sender != comment["author"] or not check_crm_access(sender, crm_id, "comment"):
+			e.write({"status": "403"})
+			return
+		attachment_push_receive(e, object_id, creator=sender, kind="comment")
+		return
+	if not check_crm_access(sender, crm_id, "write"):
+		e.write({"status": "403"})
 		return
 	if not mochi.db.row("select id from objects where id=? and crm=?", object_id, crm_id):
 		e.write({"status": "404"})
@@ -9097,6 +9191,19 @@ def event_comment_update(e):
 	content = e.content("content")
 	if content:
 		row_set("comments", "id=?", [comment_id], {"content": content, "edited": mochi.time.now()})
+	# The attachments the comment holds now, where the edit changed them: the
+	# owner holds them, so a copy here it no longer lists goes, and one it
+	# lists that is not here yet is taken in.
+	rows = e.content("attachments")
+	if type(rows) in ("list", "tuple"):
+		held = [att["id"] for att in attachment_list(comment_id, crm_id, "comment") or []]
+		listed = [row["id"] for row in rows if type(row) == "dict" and attachment_identifier(row.get("id"))]
+		for id in held:
+			if id not in listed:
+				attachment_delete(id)  # attachment-ok: verify_subscription holds the sender to the crm, and the comment is bound to it above
+		arrived = [row for row in rows if type(row) == "dict" and row.get("id") in listed and row["id"] not in held]
+		if arrived:
+			attachment_store(arrived, e.header("from"), comment_id, kind="comment")  # attachment-ok: as above
 	object_id = comment_object(comment_id)
 	fp = mochi.entity.fingerprint(crm_id)
 	if fp:
@@ -9731,7 +9838,13 @@ def event_access_check(e):
 # ============================================================================
 
 # Comment helpers
-def do_comment_update(crm_id, crm, params, user_id):
+# do_comment_update(crm_id, crm, params, user_id, save=None): the author's
+# edit of a comment on a crm this server owns. params["remove"] names the
+# comment's attachments it drops; save(comment_id), where given, saves the
+# files the request brought onto the comment (a member's arrive pushed
+# beforehand, event_attachment_push). The subscribers are told the attachments
+# the comment holds now where the edit changed them.
+def do_comment_update(crm_id, crm, params, user_id, save=None):
 	object_id = params.get("object")
 	comment_id = params.get("comment")
 	content = params.get("content")
@@ -9750,13 +9863,30 @@ def do_comment_update(crm_id, crm, params, user_id):
 		return {"error": "errors.content_is_required", "code": 400}
 	if check_length(content, 50000):
 		return {"error": "errors.content_too_long", "code": 400}
+	# A member's edit arrives forwarded, its list as the member's server sent it.
+	removals = removals_input(params.get("remove"))
+	if removals == None:
+		return {"error": "errors.invalid_data", "code": 400}
+	for id in removals:
+		if not comment_attachment(comment_id, id):
+			return {"error": "errors.attachment_not_found", "code": 404}
+	added = save(comment_id) if save else []
+	for id in removals:
+		attachment_delete(id)  # attachment-ok: the author's own comment's attachments, bound to it above
 	now = mochi.time.now()
 	row_set("comments", "id=?", [comment_id], {"content": content.strip(), "edited": now})
-	broadcast_event(crm_id, "comment/update", {
+	update = {
 		"crm": crm_id, "object": object_id,
 		"id": comment_id, "content": content.strip(), "edited": now, "user": user_id
-	})
-	return {"success": True}
+	}
+	# The attachments the comment holds now, a member's pushed files included,
+	# which the subscribers' copies are brought to.
+	attachments = attachment_list(comment_id, crm_id, "comment") or []
+	update["attachments"] = attachments_meta(attachments, now)
+	if added or removals:
+		row_set("objects", "id=?", [object_id], {"updated": now})
+	broadcast_event(crm_id, "comment/update", update)
+	return {"success": True, "attachments": attachments}
 
 def do_comment_delete(crm_id, crm, params, user_id):
 	object_id = params.get("object")
