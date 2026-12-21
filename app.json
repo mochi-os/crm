@@ -5,7 +5,7 @@
 // Mochi Application Interface Exception - see license.txt and license-exception.md.
 
 {
-	"version": "2.134",
+	"version": "2.136",
 	"label": "app.name",
 	"classes": ["crm"],
 	"paths": ["crm"],
@@ -16,7 +16,7 @@
 	"require": {"version": {"minimum": "2.0.26"}},
 
 	"database": {
-		"schema": 17,
+		"schema": 19,
 		"file": "crm.db",
 		"create": {"function": "database_create"},
 		"upgrade": {"function": "database_upgrade"},
@@ -142,6 +142,7 @@
 		"design/replace": {"function": "event_design_replace"},
 		"member/add": {"function": "event_member_add"},
 		"member/remove": {"function": "event_member_remove"},
+		"member/roster": {"function": "event_member_roster"},
 
 		"crm/update": {"function": "event_crm_update"},
 		"object/create": {"function": "event_object_create"},

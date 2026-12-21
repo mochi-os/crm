@@ -221,17 +221,19 @@ fi
 echo ""
 echo "--- Hierarchy ---"
 
-# Test: Set hierarchy (lead can be a root object; parents is a comma-separated string, "" means root)
-RESULT=$(crm_api_curl POST "/classes/lead/hierarchy/set" -H "Content-Type: application/json" -d '{"parents":""}')
+# Test: Set hierarchy (parents is a comma-separated string of classes, "" means
+# root). Creating lead already wrote its root row, so the set names a real
+# parent, the template's company class, for the read-back to prove the write.
+RESULT=$(crm_api_curl POST "/classes/lead/hierarchy/set" -H "Content-Type: application/json" -d '{"parents":"company"}')
 if echo "$RESULT" | grep -q '"success":true'; then
     pass "Set hierarchy"
 else
     fail "Set hierarchy" "$RESULT"
 fi
 
-# Test: Get hierarchy
+# Test: Get hierarchy (lead's parents read back as the set wrote them)
 RESULT=$(crm_api_curl GET "/information")
-if echo "$RESULT" | grep -q '"hierarchy"'; then
+if echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin)['data']['hierarchy']; sys.exit(0 if d.get('lead')==['company'] else 1)" 2>/dev/null; then
     pass "Get hierarchy"
 else
     fail "Get hierarchy" "$RESULT"
